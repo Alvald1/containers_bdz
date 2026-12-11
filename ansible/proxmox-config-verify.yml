@@ -21,7 +21,7 @@
         - {src: ha-app/files.conf.j2, dest: /etc/bdz-ha-app/files.conf}
         - {src: ha-edge/haproxy.cfg.j2, dest: /etc/bdz-ha-edge/haproxy.cfg}
         - {src: ha-edge/frr.conf.j2, dest: /etc/bdz-ha-edge/frr.conf}
-        - {src: valkey/unit.j2, dest: /etc/systemd/system/bdz-valkey@.service}
+        - {src: valkey/stack.yml.j2, dest: /etc/bdz-ha-valkey/stack.yml}
       check_mode: true
       register: comparison
     - ansible.builtin.assert:

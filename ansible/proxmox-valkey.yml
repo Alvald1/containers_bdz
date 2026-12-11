@@ -30,11 +30,18 @@
         dest: /etc/bdz-ha-app/filter.sh
         mode: '0644'
       register: valkey_filter
+    - name: Order the private port filter before Swarm tasks at boot
+      ansible.builtin.copy:
+        src: ha-app/filter.service
+        dest: /etc/systemd/system/bdz-gitlab-filter.service
+        mode: '0644'
+      register: valkey_filter_unit
     - name: Apply additive rules without restarting dependent services
       ansible.builtin.command: /bin/bash /etc/bdz-ha-app/filter.sh
       when: valkey_filter.changed
     - ansible.builtin.systemd_service:
         name: bdz-gitlab-filter
+        daemon_reload: "{{ valkey_filter_unit.changed }}"
         state: started
         enabled: true
     - name: Install local administrative CLI
@@ -54,22 +61,46 @@
       loop_control:
         label: "{{ valkey_config.item }}"
         loop_var: valkey_config
+    - name: Require Docker to start after the encrypted config mount
+      ansible.builtin.shell: |
+        systemctl show docker -p After --value | tr ' ' '\n' | grep -Fx run-bdzprivate-config.mount
+      changed_when: false
+    - name: Check placement label on this manager
+      ansible.builtin.command: >-
+        docker node inspect self --format '{% raw %}{{index .Spec.Labels "bdz_valkey"}}{% endraw %}'
+      register: valkey_placement
+      changed_when: false
+    - name: Check for standalone processes before admitting a new node
+      ansible.builtin.shell: |
+        for kind in server sentinel; do
+          if systemctl is-active --quiet bdz-valkey@$kind || systemctl is-enabled --quiet bdz-valkey@$kind 2>/dev/null; then
+            echo legacy
+          fi
+        done
+      changed_when: false
+      register: valkey_standalone
+    - ansible.builtin.assert:
+        that:
+          - valkey_standalone.stdout == '' or (valkey_stage_only | default(false) and valkey_placement.stdout != 'enabled')
+        fail_msg: Use proxmox-valkey-to-swarm.yml to migrate existing systemd-managed nodes.
+    - name: Enable placement on freshly provisioned guests
+      ansible.builtin.command: docker node update --label-add bdz_valkey=enabled containers-bdz-{{ inventory_hostname }}
+      when:
+        - not valkey_stage_only | default(false)
+        - valkey_placement.stdout in ['', '<no value>']
     - ansible.builtin.template:
-        src: valkey/unit.j2
-        dest: /etc/systemd/system/bdz-valkey@.service
+        src: valkey/stack.yml.j2
+        dest: /etc/bdz-ha-valkey/stack.yml
         mode: '0644'
-      register: valkey_unit
-    - name: Start persistent server and Sentinel
-      ansible.builtin.systemd_service:
-        name: "bdz-valkey@{{ item }}.service"
-        enabled: true
-        daemon_reload: true
-        state: started
-      loop: "{{ valkey_services | default(['server','sentinel']) }}"
-    - name: Record a protected installation after starting server and Sentinel
-      when: "'sentinel' in (valkey_services | default(['server','sentinel']))"
-      ansible.builtin.copy:
-        dest: /etc/bdz-ha-valkey/private-config
-        content: ''
-        force: false
-        mode: '0600'
+    - name: Validate the four services
+      ansible.builtin.command: docker stack config -c /etc/bdz-ha-valkey/stack.yml
+      changed_when: false
+      run_once: true
+    - name: Deploy the Valkey stack without pulling the preloaded image
+      tags: [valkey_stack_deploy]
+      community.docker.docker_stack:
+        name: bdzvalkey
+        compose: [/etc/bdz-ha-valkey/stack.yml]
+        state: present
+        resolve_image: never
+      run_once: true

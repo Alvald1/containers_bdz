@@ -1,4 +1,5 @@
 """Verify three Sentinel views and write/read the same short-lived key on all local disks."""
+import json
 import subprocess
 import time
 import uuid
@@ -28,9 +29,24 @@ for ip in peers:
     require(quorum.startswith("OK 3 usable"), f"Incomplete quorum on {ip}")
     view = call(ip, 26379, "SENTINEL", "master", "bdz-gitlab").splitlines()
     view = dict(zip(view[::2], view[1::2]))
-    require(view["num-other-sentinels"] == "2" and view["num-slaves"] == "2" and view["flags"] == "master",
+    require(view["num-other-sentinels"] == "2" and view["flags"] == "master",
             f"Unexpected Sentinel topology on {ip}")
     require(view["port"] == "6380" and view["quorum"] == "2", f"Unexpected endpoint or quorum on {ip}")
+    # A CLI --rdb backup briefly registers as a replication client at 127.0.0.1:0.
+    # Sentinel may retain that disconnected record after the snapshot is complete.
+    reported = json.loads(subprocess.check_output([cli, "-h", ip, "-p", "26379", "-3", "--json",
+                                                  "SENTINEL", "replicas", "bdz-gitlab"], text=True, timeout=10))
+    replicas = set()
+    for entry in reported:
+        if isinstance(entry, list):
+            entry = dict(zip(entry[::2], entry[1::2]))
+        flags = entry["flags"].split(",")
+        if entry["ip"] == "127.0.0.1" and str(entry["port"]) == "0" and "disconnected" in flags:
+            continue
+        require(str(entry["port"]) == "6380" and "slave" in flags and
+                not {"s_down", "o_down", "disconnected"}.intersection(flags), f"Unhealthy replica seen by {ip}")
+        replicas.add(entry["ip"])
+    require(replicas == set(peers) - {view["ip"]}, f"Unexpected replicas seen by {ip}")
     views.append(view["ip"])
 require(len(set(views)) == 1 and views[0] in peers, "Sentinels disagree")
 master = views[0]

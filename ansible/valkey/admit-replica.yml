@@ -1,0 +1,64 @@
+---
+- name: Transfer the two local processes using the same disks and IP
+  block:
+    - name: Require this guest to be a synchronized replica before stopping anything
+      ansible.builtin.shell: |
+        set -eu
+        bdz-valkey -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q '^OK 3 usable'
+        bdz-valkey -p 6380 INFO replication | tr -d '\r' | grep -qx master_link_status:up
+        bdz-valkey master INFO replication | tr -d '\r' | grep -qx connected_slaves:2
+      changed_when: false
+    - ansible.builtin.systemd_service:
+        name: "bdz-valkey@{{ item }}.service"
+        state: stopped
+        enabled: false
+      loop: [sentinel, server]
+    - name: Allow Swarm to start the two tasks on this guest
+      ansible.builtin.command: docker node update --label-add bdz_valkey=enabled containers-bdz-{{ inventory_hostname }}
+    - name: Requeue a still-unassigned task after making its pinned node eligible
+      ansible.builtin.shell: |
+        set -eu
+        service=bdzvalkey_server-{{ inventory_hostname[-1] }}
+        if docker service ps "$service" --filter desired-state=running --format '{% raw %}{{.CurrentState}}{% endraw %}' | grep -q '^Pending'; then
+          docker service update --detach=true --force "$service" >/dev/null
+          echo requeued
+        fi
+      register: requeue
+      changed_when: "'requeued' in requeue.stdout"
+    - name: Wait for the same Sentinel and synchronized server to return as Swarm tasks
+      ansible.builtin.shell: |
+        set -eu
+        for kind in server sentinel; do
+          test "$(docker ps -q --filter label=bdz.valkey.kind=$kind --filter health=healthy | wc -l)" -eq 1
+        done
+        test "$(bdz-valkey -p 26379 SENTINEL MYID)" = "{{ original_sentinel.stdout }}"
+        bdz-valkey -p 6380 INFO replication | tr -d '\r' | grep -qx master_link_status:up
+        bdz-valkey -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q '^OK 3 usable'
+      register: transferred
+      until: transferred.rc == 0
+      retries: 45
+      delay: 2
+      changed_when: false
+    - ansible.builtin.script: valkey/verify.py
+      args: {executable: /usr/bin/python3}
+      register: verified
+      until: verified.rc == 0
+      retries: 10
+      delay: 2
+      changed_when: false
+  rescue:
+    - name: Withdraw Swarm placement before restoring the previous supervisors
+      ansible.builtin.command: docker node update --label-rm bdz_valkey containers-bdz-{{ inventory_hostname }}
+    - ansible.builtin.shell: test -z "$(docker ps -q --filter label=bdz.valkey.kind)"
+      register: removed
+      until: removed.rc == 0
+      retries: 25
+      delay: 2
+      changed_when: false
+    - ansible.builtin.systemd_service:
+        name: "bdz-valkey@{{ item }}.service"
+        state: started
+        enabled: true
+      loop: [server, sentinel]
+    - ansible.builtin.fail:
+        msg: "Restored standalone supervisors on {{ inventory_hostname }} after a failed handoff."

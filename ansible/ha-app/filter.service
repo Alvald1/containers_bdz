@@ -1,7 +1,7 @@
 [Unit]
 Description=Restrict GitLab backend ports to the three managers
 After=network-online.target
-Before=bdz-gitlab-backend.service bdz-gitlab-files.service
+Before=docker.service bdz-gitlab-backend.service bdz-gitlab-files.service
 Wants=network-online.target
 
 [Service]

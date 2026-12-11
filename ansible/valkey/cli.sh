@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # Read the credential from the mounted secret through stdin.
 set -euo pipefail
-container=bdz-valkey-sentinel
-if [[ $(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true) != true ]]; then
-    container=bdz-valkey-server
+# Prefer a local Swarm task. During a rolling migration a guest can still
+# have the previous standalone pair until its placement label is enabled.
+container=$(docker ps -q --filter label=bdz.valkey.kind=sentinel)
+if [[ -z "$container" ]]; then
+    container=$(docker ps -q --filter label=bdz.valkey.kind=server)
+fi
+if [[ -z "$container" ]]; then
+    container=bdz-valkey-sentinel
+    if [[ $(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true) != true ]]; then
+        container=bdz-valkey-server
+    fi
 fi
 exec docker exec -i "$container" sh -ec '
     cli=/opt/gitlab/embedded/bin/valkey-cli

@@ -1,0 +1,45 @@
+---
+- import_playbook: proxmox-valkey.yml
+  vars: {valkey_stage_only: true}
+- name: Capture the current roles and Sentinel identities
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.script: valkey/verify.py
+      args: {executable: /usr/bin/python3}
+      changed_when: false
+      register: initial_valkey
+      until: initial_valkey.rc == 0
+      retries: 20
+      delay: 2
+      run_once: true
+    - ansible.builtin.command: bdz-valkey -p 26379 SENTINEL MYID
+      register: original_sentinel
+      changed_when: false
+    - ansible.builtin.shell: bdz-valkey -p 6380 ROLE | head -1
+      register: original_role
+      changed_when: false
+- name: Transfer replicas first
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_tasks: valkey/admit-replica.yml
+      when: original_role.stdout == 'slave' and valkey_placement.stdout != 'enabled'
+- name: Transfer the remaining writer after a coordinated election
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tasks:
+    - when: original_role.stdout == 'master' and valkey_placement.stdout != 'enabled'
+      block:
+        - ansible.builtin.script: valkey/switchover.py
+          args: {executable: /usr/bin/python3}
+        - ansible.builtin.include_tasks: valkey/admit-replica.yml
+- import_playbook: valkey-verify.yml

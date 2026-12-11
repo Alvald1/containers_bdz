@@ -1,5 +1,18 @@
 ---
-- import_playbook: valkey-verify.yml
+- name: Keep the historical systemd migration away from Swarm-managed guests
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.shell: |
+        test -z "$(docker ps -q --filter label=bdz.valkey.kind)"
+        systemctl is-active --quiet bdz-valkey@server bdz-valkey@sentinel
+      changed_when: false
+    - ansible.builtin.script: valkey/verify.py
+      args: {executable: /usr/bin/python3}
+      run_once: true
+      changed_when: false
 
 - name: Stage protected configuration without stopping Valkey
   hosts: swarm_managers
@@ -112,4 +125,11 @@
         done
       register: legacy_seed
       changed_when: "'retired' in legacy_seed.stdout"
-- import_playbook: valkey-verify.yml
+- name: Verify the historical pre-Swarm installation
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.script: valkey/verify.py
+      args: {executable: /usr/bin/python3}
+      changed_when: false

@@ -10,6 +10,7 @@ import uuid
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--execute", action="store_true", required=True)
+parser.add_argument("--valkey-only", action="store_true", help="Check election and durable data without creating GitLab test writes")
 args = parser.parse_args()
 if not __debug__:
     sys.exit("Run without -O so that verification remains enabled")
@@ -49,13 +50,19 @@ key = "bdz:valkey:failover:" + uuid.uuid4().hex
 assert db(old, "master", "SET", key, "before", "EX", "3600") == "OK"
 for i in survivors:
     assert db(i, "-p", "6380", "GET", key) == "before"
-gitlab("check-session", 1)
+if not args.valkey_only:
+    gitlab("check-session", 1)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit("Interrupted"))
 try:
-    run(old, "sudo -n systemctl stop bdz-valkey@sentinel && sudo -n systemctl stop bdz-valkey@server")
+    run(survivors[0], f"sudo -n docker node update --label-add bdz_valkey=paused containers-bdz-manager-{old}")
+    local_tasks = "sudo -n docker ps -q --filter label=bdz.valkey.kind"
+    until_stopped = time.monotonic() + 40
+    while run(old, local_tasks):
+        if time.monotonic() > until_stopped:
+            raise TimeoutError("Swarm did not stop both Valkey tasks")
+        time.sleep(0.5)
     offline = time.monotonic()
-    inactive = "systemctl is-active bdz-valkey@server bdz-valkey@sentinel || true"
-    assert run(old, inactive).splitlines() == ["inactive", "inactive"]
+    assert not run(old, local_tasks)
     print(f"VM {170+old}: former master and its Sentinel are stopped", flush=True)
     elected_at = None
     written = False
@@ -77,9 +84,14 @@ try:
     else:
         raise TimeoutError("Election or replicated write did not finish")
     print(f"VM {170+current[0]} elected by +{elected_at-offline:.1f}s; replicated write by +{time.monotonic()-offline:.1f}s", flush=True)
-    gitlab("check-session", 1)
-    gitlab("probe", survivors[0])
-    assert run(old, inactive).splitlines() == ["inactive", "inactive"]
+    if not args.valkey_only:
+        gitlab("check-session", 1)
+        gitlab("probe", survivors[0])
+    assert not run(old, local_tasks)
 finally:
-    run(old, "sudo -n systemctl start bdz-valkey@server bdz-valkey@sentinel")
-    print(f"VM {170+old}: server and Sentinel started", flush=True)
+    run(survivors[0], f"sudo -n docker node update --label-add bdz_valkey=enabled containers-bdz-manager-{old}")
+    svc = f"bdzvalkey_server-{old}"
+    state = run(survivors[0], f"sudo -n docker service ps {svc} --filter desired-state=running --format '{{{{.CurrentState}}}}'")
+    if state.startswith("Pending"):
+        run(survivors[0], f"sudo -n docker service update --detach=true --force {svc}")
+    print(f"VM {170+old}: Swarm placement restored", flush=True)

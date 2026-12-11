@@ -5,9 +5,20 @@
   become: true
   any_errors_fatal: true
   tasks:
-    - ansible.builtin.command: "systemctl is-active bdz-valkey@server bdz-valkey@sentinel"
-      changed_when: false
-    - ansible.builtin.command: "systemctl is-enabled bdz-valkey@server bdz-valkey@sentinel"
+    - name: Verify the two healthy local Swarm tasks, protected config and inactive legacy supervisors
+      ansible.builtin.shell: |
+        set -eu
+        for kind in server sentinel; do
+          cid=$(docker ps -q --filter label=bdz.valkey.kind=$kind --filter health=healthy)
+          test -n "$cid"
+          svc=$(docker inspect -f '{% raw %}{{index .Config.Labels "com.docker.swarm.service.name"}}{% endraw %}' "$cid")
+          case "$kind" in
+            server) test "$svc" = "bdzvalkey_server-{{ inventory_hostname[-1] }}" ;;
+            sentinel) test "$svc" = bdzvalkey_sentinel ;;
+          esac
+          docker inspect -f '{% raw %}{{range .Mounts}}{{println .Source .Destination}}{{end}}{% endraw %}' "$cid" | grep -Fx "/run/bdzprivate/config/$kind /config"
+          if systemctl is-active --quiet bdz-valkey@$kind || systemctl is-enabled --quiet bdz-valkey@$kind 2>/dev/null; then exit 1; fi
+        done
       changed_when: false
     - ansible.builtin.script: valkey/verify.py
       args: {executable: /usr/bin/python3}
