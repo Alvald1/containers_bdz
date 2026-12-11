@@ -63,7 +63,10 @@ python3 scripts/check-rollout.py bash scripts/proxmox-deploy.sh --existing
 ## Доступ
 
 Для браузера откройте [GitLab](https://gitlab.teleport.gribovka.ru) или
-[дашборд Grafana](https://grafana.teleport.gribovka.ru/d/bdz-swarm).
+[дашборд ресурсов Swarm](https://grafana.teleport.gribovka.ru/d/bdz-swarm).
+Дашборд [«Мастера сервисов»](https://grafana.teleport.gribovka.ru/d/bdz-swarm-leaders)
+показывает ВМ с текущим лидером Swarm, PostgreSQL, Valkey, etcd и DRBD.
+Для Gitaly он показывает primary каждого репозитория по внутреннему ID Praefect.
 Первая страница входа принадлежит Teleport. Учётной записи `alvald1`
 назначена роль `containers-bdz-apps`. После входа в Teleport пройдите
 авторизацию в самом приложении (GitLab — `root`, Grafana — `admin`).

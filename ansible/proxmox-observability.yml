@@ -15,7 +15,14 @@
         src: observability/service-metrics.py
         dest: /usr/local/bin/bdz-service-metrics
         mode: '0755'
+    - name: Install local leader role probes
+      tags: [leader_metrics]
+      ansible.builtin.copy:
+        src: observability/leader-metrics.py
+        dest: /usr/local/bin/bdz-leader-metrics
+        mode: '0755'
     - name: Configure the task sampler
+      tags: [leader_metrics]
       ansible.builtin.copy:
         dest: /etc/systemd/system/bdz-service-metrics.service
         mode: '0644'
@@ -25,6 +32,7 @@
           [Service]
           Type=oneshot
           ExecStart=/usr/local/bin/bdz-service-metrics
+          ExecStart=/usr/local/bin/bdz-leader-metrics
     - name: Schedule samples every 30 seconds
       ansible.builtin.copy:
         dest: /etc/systemd/system/bdz-service-metrics.timer
@@ -37,6 +45,7 @@
           [Install]
           WantedBy=timers.target
     - name: Activate task sampling
+      tags: [leader_metrics]
       ansible.builtin.systemd_service:
         name: bdz-service-metrics.timer
         daemon_reload: true

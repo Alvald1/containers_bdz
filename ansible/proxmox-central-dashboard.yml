@@ -1,24 +1,26 @@
 ---
 # Run with the fabric inventory. All three Grafana instances share PostgreSQL.
-- name: Publish the Swarm dashboard to HA Grafana
+- name: Publish the Swarm dashboards to HA Grafana
   hosts: host-a
   become: true
   gather_facts: false
   tasks:
     - ansible.builtin.tempfile:
-        state: file
-      register: board_file
+        state: directory
+      register: board_dir
     - block:
         - ansible.builtin.copy:
-            src: observability/swarm.json
-            dest: "{{ board_file.path }}"
+            src: "observability/{{ item }}.json"
+            dest: "{{ board_dir.path }}/{{ item }}.json"
             mode: '0600'
+          loop: [swarm, leaders]
         - ansible.builtin.script:
-            cmd: "../scripts/ha-checks/central-dashboard.py {{ ansible_host }} {{ board_file.path }}"
+            cmd: "../scripts/ha-checks/central-dashboard.py {{ ansible_host }} {{ board_dir.path }}/{{ item }}.json"
             executable: /usr/bin/python3
+          loop: [swarm, leaders]
           register: publication
           changed_when: "'updated' in publication.stdout"
       always:
         - ansible.builtin.file:
-            path: "{{ board_file.path }}"
+            path: "{{ board_dir.path }}"
             state: absent
