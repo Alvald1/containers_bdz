@@ -1,0 +1,33 @@
+---
+- name: Prepare encrypted storage for mutable configuration
+  ansible.builtin.script: "{{ (playbook_dir + '/valkey/prepare-private.sh') | quote }}"
+  register: private_store
+  changed_when: "'initialized' in private_store.stdout_lines"
+  no_log: true
+
+- ansible.builtin.copy:
+    src: "valkey/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: '0644'
+  loop: [bdz-private-key.service, run-bdzprivate-config.mount]
+
+- ansible.builtin.systemd_service:
+    name: run-bdzprivate-config.mount
+    daemon_reload: true
+    state: started
+
+- name: Require the dedicated encrypted filesystem and tmpfs credential
+  ansible.builtin.shell: |
+    set -eu
+    test "$(findmnt -rn -o SOURCE -M /run/bdzprivate/config)" = /dev/mapper/bdzprivate-config
+    test "$(findmnt -rn -o FSTYPE -T /run/bdzprivate/auth)" = tmpfs
+    test -s /run/bdzprivate/auth
+  changed_when: false
+
+- ansible.builtin.file:
+    path: "/run/bdzprivate/config/{{ item }}"
+    state: directory
+    owner: '997'
+    group: '997'
+    mode: '0700'
+  loop: [server, sentinel]

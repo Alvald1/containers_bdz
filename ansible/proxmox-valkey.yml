@@ -19,20 +19,11 @@
         - {path: /srv/bdz/valkey, owner: root}
         - {path: /srv/bdz/valkey/server, owner: '997'}
         - {path: /srv/bdz/valkey/sentinel, owner: '997'}
-    - name: Install the existing GitLab credential locally with restricted access
+    - ansible.builtin.include_tasks: valkey/private.yml
+    - name: Require explicit migration of an existing plaintext configuration
       ansible.builtin.shell: |
-        set -eu
-        umask 077
-        web=$(docker ps -q --filter label=com.docker.swarm.service.name=bdz_gitlab)
-        tmp=$(mktemp /etc/bdz-ha-valkey/auth.XXXXXX)
-        trap 'rm -f "$tmp"' EXIT
-        docker exec "$web" cat /run/secrets/redis_auth > "$tmp"
-        test -s "$tmp"
-        chown 997:997 "$tmp"
-        chmod 0400 "$tmp"
-        mv "$tmp" /etc/bdz-ha-valkey/auth
-      args: {creates: /etc/bdz-ha-valkey/auth}
-      no_log: true
+        test ! -f /srv/bdz/valkey/server/node.conf && test ! -f /srv/bdz/valkey/sentinel/node.conf
+      changed_when: false
     - name: Restrict the private service ports before listening
       ansible.builtin.template:
         src: ha-app/filter.sh.j2
@@ -53,7 +44,7 @@
         mode: '0750'
     - name: Read existing persistent configs
       ansible.builtin.stat:
-        path: "/srv/bdz/valkey/{{ item }}/node.conf"
+        path: "/run/bdzprivate/config/{{ item }}/node.conf"
       loop: [server, sentinel]
       register: valkey_configs
     - name: Seed only a new instance from the explicitly verified current master
@@ -75,3 +66,10 @@
         daemon_reload: true
         state: started
       loop: "{{ valkey_services | default(['server','sentinel']) }}"
+    - name: Record a protected installation after starting server and Sentinel
+      when: "'sentinel' in (valkey_services | default(['server','sentinel']))"
+      ansible.builtin.copy:
+        dest: /etc/bdz-ha-valkey/private-config
+        content: ''
+        force: false
+        mode: '0600'

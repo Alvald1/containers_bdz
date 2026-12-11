@@ -1,0 +1,13 @@
+---
+- name: Determine update order from the healthy live cluster
+  ansible.builtin.script:
+    cmd: "{{ (playbook_dir + '/../scripts/swarm-rollout.py') | quote }} {{ release_stack }} {{ release_file }}"
+    executable: /usr/bin/python3
+  register: release_order
+  changed_when: false
+
+- name: Deploy each service after its predecessor is ready
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/swarm-service.yml"
+  loop: "{{ release_order.stdout_lines }}"
+  loop_control:
+    loop_var: release_service

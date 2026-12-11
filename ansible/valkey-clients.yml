@@ -10,13 +10,13 @@
         set -eu
         web=$(docker ps -q --filter label=com.docker.swarm.service.name=bdz_gitlab)
         docker exec "$web" sh -ec '
-          export REDISCLI_AUTH="$(cat /run/secrets/redis_auth)"
           cli=/opt/gitlab/embedded/bin/valkey-cli
+          call() { "$cli" --askpass -e --raw "$@" </run/secrets/redis_auth 2>/dev/null; }
           for host in "$@"; do
-            "$cli" -e --raw -h "$host" -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q "^OK 3 usable"
-            endpoint=$("$cli" -e --raw -h "$host" -p 26379 SENTINEL get-master-addr-by-name bdz-gitlab)
+            call -h "$host" -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q "^OK 3 usable"
+            endpoint=$(call -h "$host" -p 26379 SENTINEL get-master-addr-by-name bdz-gitlab)
             set -- $endpoint
-            test "$("$cli" -e --raw -h "$1" -p "$2" ping)" = PONG
+            test "$(call -h "$1" -p "$2" ping)" = PONG
           done
         ' _ {{ groups.swarm_managers | map('extract', hostvars, 'ansible_host') | join(' ') }}
       register: client_preflight

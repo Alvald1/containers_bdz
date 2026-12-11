@@ -8,7 +8,7 @@ case "${1:-}" in
   *) echo 'Usage: bash scripts/proxmox-copy-password.sh gitlab|grafana' >&2; exit 2 ;;
 esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-config="$HOME/Documents/ChatGPT/bdz_basynya/ansible/vault/workload-ssh.conf"
+config="$(cd "$root/../bdz_basynya/ansible/vault" && pwd)/workload-ssh.conf"
 keys="$root/ansible/.cache/proxmox-known-hosts"
 for node in 1 2 3; do
   if password=$(ssh -F "$config" -o "UserKnownHostsFile=\"$keys\"" -o StrictHostKeyChecking=yes \

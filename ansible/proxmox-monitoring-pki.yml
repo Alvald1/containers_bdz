@@ -1,0 +1,12 @@
+---
+# Use the bdz_basynya inventory and Vault signer from its Ansible controller.
+- name: Issue a local client identity for each Swarm collector
+  hosts: container_security_agents
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_tasks: "{{ inventory_dir }}/tasks/service-tls.yml"
+      vars:
+        service_tls_name: swarm-monitoring
+        service_tls_short_name: false

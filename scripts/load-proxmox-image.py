@@ -16,7 +16,7 @@ with tarfile.open(path) as archive:
     expected = "sha256:" + hashlib.sha256(config).hexdigest()
 
 # Docker 29's containerd store can report a manifest ID instead of the config digest.
-verifier = (Path.home() / "Documents/ChatGPT/bdz_basynya/ansible/files/services/image-id.py").read_bytes()
+verifier = (Path(__file__).resolve().parents[2] / "bdz_basynya/ansible/files/services/image-id.py").read_bytes()
 check = shlex.join(["sudo", "-n", "python3", "-", tag, expected])
 if subprocess.run([*ssh, check], input=verifier).returncode:
     with path.open("rb") as source:

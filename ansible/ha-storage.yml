@@ -65,14 +65,37 @@
       when: storage_units.changed
 
     - name: Install Reactor configuration
+      when: not (storage_initial_owner | default(false) | bool) or inventory_hostname == 'manager-1'
       ansible.builtin.copy:
         src: ha-storage/bdz-ha.toml
         dest: /etc/drbd-reactor.d/bdz-ha.toml
         mode: '0644'
       register: storage_promoter
 
+    - name: Mount a newly created filesystem on the source GitLab node first
+      when: storage_initial_owner | default(false) | bool and inventory_hostname == 'manager-1'
+      block:
+        - ansible.builtin.systemd_service:
+            name: drbd-reactor.service
+            enabled: true
+            state: reloaded
+        - ansible.builtin.command: mountpoint -q /srv/bdz-ha
+          changed_when: false
+          register: initial_mount
+          until: initial_mount.rc == 0
+          retries: 45
+          delay: 2
+
+    - name: Enroll the two standbys after the original GitLab node owns the fresh filesystem
+      when: storage_initial_owner | default(false) | bool and inventory_hostname != 'manager-1'
+      ansible.builtin.copy:
+        src: ha-storage/bdz-ha.toml
+        dest: /etc/drbd-reactor.d/bdz-ha.toml
+        mode: '0644'
+      register: storage_initial_standby
+
     - name: Run the promoter at boot and apply its configuration
       ansible.builtin.systemd_service:
         name: drbd-reactor.service
         enabled: true
-        state: "{{ 'reloaded' if storage_promoter.changed else 'started' }}"
+        state: "{{ 'reloaded' if storage_promoter.changed or storage_initial_standby.changed else 'started' }}"

@@ -3,6 +3,9 @@ services:
 {% for manager in groups.swarm_managers | sort %}
   gitaly-{{ manager.split('-')[-1] }}:
     image: {{ gitlab_image }}
+{% if omnibus_private | default(false) %}
+    command: [/bin/bash, /opt/bdz-private-start.sh]
+{% endif %}
     labels:
       bdz.gitaly.config: "{{ hostvars[manager].gitaly_cluster_versions.results[0].stat.checksum }}"
     hostname: bdz-gitaly-{{ manager.split('-')[-1] }}
@@ -10,7 +13,15 @@ services:
       GITLAB_OMNIBUS_CONFIG: "from_file('/etc/bdz-gitaly.rb')"
     volumes:
       - /etc/bdz-gitaly-cluster/gitaly.rb:/etc/bdz-gitaly.rb:ro
+{% if omnibus_private | default(false) %}
+      - /etc/bdz-ha-app/private-start.sh:/opt/bdz-private-start.sh:ro
+      - /run/bdzprivate/config/omnibus/gitaly:/etc/gitlab
+      - {type: tmpfs, target: /opt/gitlab/embedded/nodes, tmpfs: {size: 16777216}}
+      - {type: tmpfs, target: /var/opt/gitlab/gitaly, tmpfs: {size: 16777216}}
+      - /srv/bdz/git-replicas/gitaly/data/gitaly/run:/var/opt/gitlab/gitaly/run
+{% else %}
       - /srv/bdz/git-replicas/gitaly/config:/etc/gitlab
+{% endif %}
       - /srv/bdz/git-replicas/gitaly/data:/var/opt/gitlab
       - /srv/bdz/git-replicas/gitaly/log:/var/log/gitlab
     secrets:
@@ -28,6 +39,7 @@ services:
       retries: 5
     deploy:
       replicas: 1
+      update_config: {parallelism: 1, delay: 5s, order: stop-first}
       placement:
         constraints: [node.labels.bdz_node == {{ manager }}]
       resources:
@@ -36,6 +48,9 @@ services:
 {% if praefect_db_ready | default(false) | bool %}
   praefect:
     image: {{ gitlab_image }}
+{% if omnibus_private | default(false) %}
+    command: [/bin/bash, /opt/bdz-private-start.sh]
+{% endif %}
     labels:
       bdz.praefect.backends: "{{ repo_vips.stdout | hash('sha256') }}"
       bdz.praefect.config: "{{ gitaly_cluster_versions.results[1].stat.checksum }}"
@@ -43,7 +58,14 @@ services:
       GITLAB_OMNIBUS_CONFIG: "from_file('/etc/bdz-praefect.rb')"
     volumes:
       - /etc/bdz-gitaly-cluster/praefect.rb:/etc/bdz-praefect.rb:ro
+{% if omnibus_private | default(false) %}
+      - /etc/bdz-ha-app/private-start.sh:/opt/bdz-private-start.sh:ro
+      - /run/bdzprivate/config/omnibus/praefect:/etc/gitlab
+      - {type: tmpfs, target: /opt/gitlab/embedded/nodes, tmpfs: {size: 16777216}}
+      - {type: tmpfs, target: /var/opt/gitlab/praefect, tmpfs: {size: 16777216}}
+{% else %}
       - /srv/bdz/git-replicas/praefect/config:/etc/gitlab
+{% endif %}
       - /srv/bdz/git-replicas/praefect/data:/var/opt/gitlab
       - /srv/bdz/git-replicas/praefect/log:/var/log/gitlab
     secrets:
@@ -66,6 +88,7 @@ services:
       mode: global
       update_config:
         parallelism: {{ praefect_build_parallelism | default(1) | int }}
+        delay: 5s
         order: stop-first
       placement:
         constraints: [node.role == manager]

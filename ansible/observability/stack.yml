@@ -12,16 +12,16 @@ services:
         aliases: [prometheus, loki]
     deploy:
       mode: global
+      update_config: {parallelism: 1, delay: 5s, order: stop-first}
       resources: {limits: {memory: 64M}}
   alloy:
     image: grafana/alloy:v1.12.2
     command: [run, --storage.path=/data, /etc/alloy/bdz.alloy]
     environment:
       BDZ_NODE: "{{.Node.Hostname}}"
-    configs:
-      - source: alloy
-        target: /etc/alloy/bdz.alloy
     volumes:
+      - /run/bdzprivate/config/swarm-monitoring:/pki:ro
+      - /opt/containers-bdz/observability-ha/config.alloy:/etc/alloy/bdz.alloy:ro
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
@@ -29,6 +29,7 @@ services:
       - alloy:/data
     deploy:
       mode: global
+      update_config: {parallelism: 1, delay: 5s, order: stop-first}
       resources: {limits: {memory: 256M}}
 networks:
   default:
@@ -36,6 +37,5 @@ networks:
     name: bdz-monitoring-ha
 configs:
   frontend: {file: ./frontend.cfg}
-  alloy: {file: ./config.alloy}
 volumes:
   alloy: {}

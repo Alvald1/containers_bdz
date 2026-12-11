@@ -6,6 +6,11 @@
   gather_facts: false
   tasks:
     - ansible.builtin.stat:
+        path: /etc/bdz-ha-app/private-omnibus
+      register: private_marker
+    - ansible.builtin.set_fact:
+        omnibus_private: "{{ private_marker.stat.exists }}"
+    - ansible.builtin.stat:
         path: /etc/bdz-ha-valkey/legacy-retired
       register: legacy_retired
     - ansible.builtin.set_fact:

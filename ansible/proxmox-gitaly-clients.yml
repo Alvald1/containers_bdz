@@ -26,3 +26,23 @@
         content: "Register ha-repositories in addition to default.\n"
         mode: '0600'
 - import_playbook: ha-app-rollout.yml
+
+- name: Place new repositories on the three replicated Gitaly disks
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        web=$(docker ps -q --filter health=healthy --filter label=com.docker.swarm.service.name=bdz_gitlab)
+        docker exec "$web" gitlab-rails runner '
+          setting = ApplicationSetting.current
+          weights = {"default" => 0, "ha-repositories" => 100}
+          abort "Unexpected configured Git storages" unless (setting.repository_storages_weighted.keys - weights.keys).empty?
+          if setting.repository_storages_weighted != weights
+            setting.update!(repository_storages_weighted: weights)
+            puts "updated"
+          end
+          abort "Storage weights differ" unless setting.reload.repository_storages_weighted == weights'
+      register: storage_weights
+      changed_when: "'updated' in storage_weights.stdout_lines"

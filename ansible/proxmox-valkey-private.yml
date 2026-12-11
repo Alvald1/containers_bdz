@@ -1,0 +1,115 @@
+---
+- import_playbook: valkey-verify.yml
+
+- name: Stage protected configuration without stopping Valkey
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.command: test -f /etc/bdz-ha-valkey/legacy-retired
+      changed_when: false
+    - ansible.builtin.include_tasks: valkey/private.yml
+    - ansible.builtin.copy:
+        src: valkey/cli.sh
+        dest: /usr/local/sbin/bdz-valkey
+        mode: '0750'
+    - ansible.builtin.template:
+        src: valkey/unit.j2
+        dest: /etc/bdz-ha-valkey/valkey-private.service
+        mode: '0644'
+
+- name: Move the two current replicas one at a time
+  hosts: swarm_managers
+  gather_facts: false
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_tasks: valkey/migrate-replica.yml
+
+- name: Move the writer to a verified migrated replica
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.stat:
+        path: /etc/bdz-ha-valkey/private-config
+      register: migrated
+    - ansible.builtin.set_fact:
+        migrated_count: "{{ groups.swarm_managers | map('extract', hostvars, 'migrated') | map(attribute='stat.exists') | select | length }}"
+    - ansible.builtin.assert:
+        that: migrated_count | int in [2,3]
+    - name: Require two current replicas, elect one, and wait for the former master
+      when: not migrated.stat.exists
+      ansible.builtin.shell: |
+        set -euo pipefail
+        test "$(bdz-valkey -p 26379 SENTINEL get-master-addr-by-name bdz-gitlab | head -1)" = "{{ ansible_host }}"
+        bdz-valkey -p 6380 INFO replication | tr -d '\r' | grep -qx connected_slaves:2
+        test "$(bdz-valkey -p 26379 SENTINEL failover bdz-gitlab)" = OK
+        for i in {1..90}; do
+          if bdz-valkey -p 6380 INFO replication | tr -d '\r' | grep -qx role:slave; then exit 0; fi
+          sleep 2
+        done
+        exit 1
+      args: {executable: /bin/bash}
+
+- name: Wait for replication to converge after the election
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.script:
+        cmd: valkey/verify.py
+        executable: /usr/bin/python3
+      register: rejoined
+      until: rejoined.rc == 0
+      retries: 30
+      delay: 4
+      changed_when: false
+
+- name: Move the former master and verify the full cluster
+  hosts: swarm_managers
+  gather_facts: false
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.include_tasks: valkey/migrate-replica.yml
+
+- name: Retire plaintext copies after all three private mounts are serving
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        test -f /etc/bdz-ha-valkey/private-config
+        test "$(findmnt -rn -o SOURCE -M /run/bdzprivate/config)" = /dev/mapper/bdzprivate-config
+        for kind in server sentinel; do
+          docker inspect --format '{% raw %}{{range .Mounts}}{{println .Source .Destination}}{{end}}{% endraw %}' "bdz-valkey-$kind" | grep -Fx "/run/bdzprivate/config/$kind /config"
+        done
+      changed_when: false
+    - ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/bdz-ha-valkey/auth
+        - /srv/bdz/valkey/server/node.conf
+        - /srv/bdz/valkey/sentinel/node.conf
+        - /etc/bdz-ha-valkey/valkey-before-private.service
+    - name: Retire obsolete Redis seed copies after verifying their identity
+      ansible.builtin.shell: |
+        set -eu
+        for path in /srv/bdz/gitlab-ha-seed/redis_auth /srv/bdz-ha/gitlab/auth/redis_auth; do
+          if test -f "$path"; then
+            cmp -s "$path" /run/bdzprivate/auth
+            rm -- "$path"
+            echo retired
+          fi
+        done
+      register: legacy_seed
+      changed_when: "'retired' in legacy_seed.stdout"
+- import_playbook: valkey-verify.yml

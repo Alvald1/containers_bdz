@@ -13,6 +13,18 @@
         path: /etc/bdz-gitaly-cluster
         state: directory
         mode: '0755'
+    - name: Detect the prepared private Omnibus configuration
+      ansible.builtin.stat:
+        path: /etc/bdz-ha-app/private-omnibus
+      register: omnibus_private_marker
+    - ansible.builtin.set_fact:
+        omnibus_private: "{{ omnibus_private_marker.stat.exists }}"
+
+    - name: Preserve the Gitaly executable runtime outside its temporary config directory
+      when: omnibus_private
+      ansible.builtin.file:
+        path: /srv/bdz/git-replicas/gitaly/data/gitaly/run
+        state: directory
     - name: Keep the new repository data on each guest's own disk
       ansible.builtin.file:
         path: "/srv/bdz/git-replicas/{{ item.0 }}/{{ item.1 }}"
@@ -97,10 +109,8 @@
       run_once: true
       changed_when: false
     - name: Deploy only the separate repository stack
-      community.docker.docker_stack:
-        name: bdzrepo
-        compose: [/etc/bdz-gitaly-cluster/stack.yml]
-        state: present
-        resolve_image: never
-        prune: false
+      ansible.builtin.include_tasks: swarm-rollout.yml
+      vars:
+        release_stack: bdzrepo
+        release_file: /etc/bdz-gitaly-cluster/stack.yml
       run_once: true

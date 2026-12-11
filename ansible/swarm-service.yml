@@ -1,0 +1,5 @@
+---
+- name: "Roll out {{ release_stack }}/{{ release_service }}"
+  ansible.builtin.script:
+    cmd: "{{ (playbook_dir + '/../scripts/swarm-rollout.py') | quote }} {{ release_stack }} {{ release_file }} {{ release_service | quote }} {{ release_mode | default('apply') | quote }}"
+    executable: /usr/bin/python3

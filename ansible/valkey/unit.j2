@@ -1,7 +1,7 @@
 [Unit]
 Description=BDZ Valkey %i
-Requires=docker.service bdz-gitlab-filter.service
-After=docker.service network-online.target bdz-gitlab-filter.service
+Requires=docker.service bdz-gitlab-filter.service run-bdzprivate-config.mount
+After=docker.service network-online.target bdz-gitlab-filter.service run-bdzprivate-config.mount
 Wants=network-online.target
 
 [Service]
@@ -9,7 +9,7 @@ Restart=always
 RestartSec=2
 TimeoutStopSec=45
 ExecStartPre=-/usr/bin/docker rm -f bdz-valkey-%i
-ExecStart=/usr/bin/docker run --rm --name bdz-valkey-%i --label bdz.monitoring.service=bdz_valkey_%i --pull=never --network host --read-only --user 997:997 --cap-drop ALL --security-opt no-new-privileges --memory={{ valkey_memory | default('256m') }} --tmpfs /tmp:rw,noexec,nosuid,size=8m --no-healthcheck --volume /srv/bdz/valkey/%i:/state --volume /etc/bdz-ha-valkey/auth:/run/secrets/redis_auth:ro --entrypoint /opt/gitlab/embedded/bin/valkey-%i {{ gitlab_image }} /state/node.conf
+ExecStart=/usr/bin/docker run --rm --name bdz-valkey-%i --label bdz.monitoring.service=bdz_valkey_%i --pull=never --network host --read-only --user 997:997 --cap-drop ALL --security-opt no-new-privileges --memory={{ valkey_memory | default('256m') }} --tmpfs /tmp:rw,noexec,nosuid,size=8m --no-healthcheck --volume /srv/bdz/valkey/%i:/state --volume /run/bdzprivate/config/%i:/config --volume /run/bdzprivate/auth:/run/secrets/redis_auth:ro --entrypoint /opt/gitlab/embedded/bin/valkey-%i {{ gitlab_image }} /config/node.conf
 ExecStop=/usr/bin/docker stop --time 30 bdz-valkey-%i
 
 [Install]

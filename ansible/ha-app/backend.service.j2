@@ -20,11 +20,20 @@ ExecStart=/usr/bin/docker run --rm --name bdz-gitlab-backend --pull=never --labe
     --env "GITLAB_OMNIBUS_CONFIG=from_file('/etc/bdz-backend.rb')" \
     --volume /etc/bdz-ha-app/backend.rb:/etc/bdz-backend.rb:ro \
     --volume /etc/bdz-ha-app/redis-persistence.conf:/etc/bdz-redis-persistence.conf:ro \
+{% if omnibus_private | default(false) and valkey_legacy_retired | default(false) %}
+    --volume /etc/bdz-ha-app/private-start.sh:/opt/bdz-private-start.sh:ro \
+    --volume /run/bdzprivate/config/legacy-auth:/run/secrets:ro \
+    --volume /run/bdzprivate/config/omnibus/legacy:/etc/gitlab \
+    --tmpfs /opt/gitlab/embedded/nodes:rw,nosuid,nodev,size=16m \
+    --tmpfs /var/opt/gitlab/gitaly:rw,nosuid,nodev,size=16m \
+    --volume /srv/bdz-ha/gitlab/backend-data/gitaly/run:/var/opt/gitlab/gitaly/run \
+{% else %}
     --volume /srv/bdz-ha/gitlab/auth:/run/secrets:ro \
     --volume /srv/bdz-ha/gitlab/backend-config:/etc/gitlab \
+{% endif %}
     --volume /srv/bdz-ha/gitlab/backend-data:/var/opt/gitlab \
     --volume /var/log/bdz-gitlab-backend:/var/log/gitlab \
-    {{ gitlab_image }}
+    {{ gitlab_image }}{{ ' /bin/bash /opt/bdz-private-start.sh' if (omnibus_private | default(false) and valkey_legacy_retired | default(false)) else '' }}
 ExecStop=/usr/bin/docker stop --time 120 bdz-gitlab-backend
 
 [Install]

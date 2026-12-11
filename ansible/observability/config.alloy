@@ -22,6 +22,33 @@ prometheus.remote_write "store" {
   endpoint {
     url = "http://prometheus:9090/api/v1/write"
   }
+  endpoint {
+    name = "basynya_1"
+    url = "https://10.61.10.10:9090/api/v1/write"
+    tls_config {
+      ca_file = "/pki/ca.crt"
+      cert_file = "/pki/tls.crt"
+      key_file = "/pki/tls.key"
+    }
+  }
+  endpoint {
+    name = "basynya_2"
+    url = "https://10.61.20.10:9090/api/v1/write"
+    tls_config {
+      ca_file = "/pki/ca.crt"
+      cert_file = "/pki/tls.crt"
+      key_file = "/pki/tls.key"
+    }
+  }
+  endpoint {
+    name = "basynya_3"
+    url = "https://10.61.30.10:9090/api/v1/write"
+    tls_config {
+      ca_file = "/pki/ca.crt"
+      cert_file = "/pki/tls.crt"
+      key_file = "/pki/tls.key"
+    }
+  }
 }
 local.file_match "docker" {
   path_targets = [{"__path__" = "/var/lib/docker/containers/*/*-json.log", job = "docker", node = sys.env("BDZ_NODE")}]
@@ -32,10 +59,23 @@ loki.source.file "docker" {
 }
 loki.process "docker" {
   stage.docker {}
-  forward_to = [loki.write.store.receiver]
+  forward_to = [loki.write.store.receiver, loki.write.basynya.receiver]
 }
 loki.write "store" {
   endpoint {
     url = "http://loki:3100/loki/api/v1/push"
+  }
+}
+loki.write "basynya" {
+  wal {
+    enabled = true
+  }
+  endpoint {
+    url = "https://10.61.100.13:3100/loki/api/v1/push"
+    tls_config {
+      ca_file = "/pki/ca.crt"
+      cert_file = "/pki/tls.crt"
+      key_file = "/pki/tls.key"
+    }
   }
 }

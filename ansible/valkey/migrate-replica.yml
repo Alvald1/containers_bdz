@@ -1,0 +1,21 @@
+---
+- ansible.builtin.stat:
+    path: /etc/bdz-ha-valkey/private-config
+  register: private_marker
+- ansible.builtin.shell: |
+    bdz-valkey -h 127.0.0.1 -p 6380 INFO replication | tr -d '\r' | sed -n 's/^role://p'
+  register: local_role
+  changed_when: false
+  failed_when: local_role.stdout not in ['master','slave']
+- name: Switch a replica, preserving its AOF, node ID and Sentinel epoch
+  when: not private_marker.stat.exists and local_role.stdout == 'slave'
+  block:
+    - ansible.builtin.script: valkey/migrate-private.sh
+    - ansible.builtin.script:
+        cmd: valkey/verify.py
+        executable: /usr/bin/python3
+      register: healthy
+      until: healthy.rc == 0
+      retries: 30
+      delay: 4
+      changed_when: false

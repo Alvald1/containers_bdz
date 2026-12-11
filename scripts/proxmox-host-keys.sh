@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-config="$HOME/Documents/ChatGPT/bdz_basynya/ansible/vault/workload-ssh.conf"
+config="$(cd "$root/../bdz_basynya/ansible/vault" && pwd)/workload-ssh.conf"
 cache="$root/ansible/.cache"
 mkdir -p "$cache"
 candidate=$(mktemp "$cache/guest-keys.XXXXXX")

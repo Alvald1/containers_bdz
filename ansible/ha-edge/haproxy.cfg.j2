@@ -45,6 +45,4 @@ backend grafana
   option httpchk
   http-check send meth GET uri /api/health ver HTTP/1.1 hdr Host grafana.teleport.gribovka.ru
   http-check expect status 200
-{% for node in groups.swarm_managers %}
-  server {{ node }} {{ hostvars[node].ansible_host }}:3000 check
-{% endfor %}
+  server basynya 10.61.100.13:3000 ssl verify required ca-file /pki/ca.crt verifyhost grafana.lab.internal sni str(grafana.lab.internal) check check-sni grafana.lab.internal

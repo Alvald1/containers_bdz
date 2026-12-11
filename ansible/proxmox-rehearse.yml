@@ -1,0 +1,35 @@
+---
+# Recreate tasks of the pinned release without changing the stack specs or schema.
+- name: Rehearse a rolling replacement of the fifteen deployed Swarm services
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    release_mode: recreate
+  tasks:
+    - ansible.builtin.command: test -f /etc/bdz-ha-valkey/legacy-retired
+      changed_when: false
+    - ansible.builtin.command: test -f /etc/bdz-gitaly-cluster/clients-enabled
+      changed_when: false
+    - name: Require all fifteen healthy services and three managers
+      ansible.builtin.shell: |
+        set -eu
+        test "$(docker node ls --format '{% raw %}{{.Status}} {{.ManagerStatus}}{% endraw %}' | grep -Ec '^Ready (Leader|Reachable)$')" = 3
+        services=$(docker service ls --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}' | grep -E '^(bdz|bdzmon|bdzrepo)_')
+        echo "$services" | awk 'BEGIN{n=0} {split($2,r,"/"); if(r[1]<1 || r[1]!=r[2]) exit 1; n++} END{if(n!=15) exit 1}'
+      register: existing_services
+      until: existing_services.rc == 0
+      retries: 20
+      delay: 5
+      changed_when: false
+    - ansible.builtin.include_tasks: swarm-rollout.yml
+      vars:
+        release_stack: "{{ release.stack }}"
+        release_file: "{{ release.file }}"
+      loop:
+        - {stack: bdzmon, file: /opt/containers-bdz/observability-ha/stack.yml}
+        - {stack: bdzrepo, file: /etc/bdz-gitaly-cluster/stack.yml}
+        - {stack: bdz, file: /opt/containers-bdz/stack.yml}
+      loop_control:
+        loop_var: release

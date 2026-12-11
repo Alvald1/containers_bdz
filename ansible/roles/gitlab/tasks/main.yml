@@ -40,6 +40,13 @@
     - ansible.builtin.set_fact:
         repo_db_proxy_vip: "{{ repo_db_proxy_addresses[0].split('/')[0] }}"
 
+- name: Detect the prepared private Omnibus configuration
+  ansible.builtin.stat:
+    path: /etc/bdz-ha-app/private-omnibus
+  register: omnibus_private_marker
+- ansible.builtin.set_fact:
+    omnibus_private: "{{ omnibus_private_marker.stat.exists }}"
+
 - name: Require the Terraform registry endpoint
   ansible.builtin.assert:
     that:
@@ -220,7 +227,15 @@
         argv: [docker, stack, config, --compose-file, "{{ stack_dir }}/stack.yml"]
       changed_when: false
 
+    - name: Reconcile the HA stack one service at a time
+      when: gitlab_ha | default(false) and preloaded_images | default(false)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/swarm-rollout.yml"
+      vars:
+        release_stack: "{{ stack_name }}"
+        release_file: "{{ stack_dir }}/stack.yml"
+
     - name: Deploy GitLab and PostgreSQL
+      when: not (gitlab_ha | default(false) and preloaded_images | default(false))
       community.docker.docker_stack:
         name: "{{ stack_name }}"
         compose: ["{{ stack_dir }}/stack.yml"]

@@ -1,0 +1,15 @@
+[Unit]
+Description=Private configuration and durable Sentinel elections
+Requires=bdz-private-key.service
+After=bdz-private-key.service
+DefaultDependencies=no
+After=local-fs.target
+Before=umount.target
+Conflicts=umount.target
+
+[Mount]
+What=/dev/mapper/bdzprivate-config
+Where=/run/bdzprivate/config
+Type=ext4
+Options=nodev,nosuid,noexec
+DirectoryMode=0700

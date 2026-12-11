@@ -7,10 +7,10 @@ import sys
 service = sys.argv[1]
 if service not in ("server", "sentinel"):
     raise SystemExit("Unknown service")
-destination = Path("/srv/bdz/valkey") / service / "node.conf"
+destination = Path("/run/bdzprivate/config") / service / "node.conf"
 if destination.exists():
     sys.exit(0)
-password = Path("/etc/bdz-ha-valkey/auth").read_text().strip()
+password = Path("/run/bdzprivate/auth").read_text().strip()
 if not re.fullmatch(r"[a-fA-F0-9]{64}", password):
     raise SystemExit("Invalid credential format")
 config = (Path("/etc/bdz-ha-valkey") / (service + ".seed")).read_text()

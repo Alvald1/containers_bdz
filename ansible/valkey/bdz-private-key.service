@@ -1,0 +1,14 @@
+[Unit]
+Description=Unlock encrypted BDZ service configuration
+Before=run-bdzprivate-config.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=bdzprivate
+RuntimeDirectoryMode=0700
+LoadCredentialEncrypted=redis_auth:/etc/credstore.encrypted/bdz-valkey-auth
+LoadCredentialEncrypted=volume_key:/etc/credstore.encrypted/bdz-config-key
+ExecStart=/usr/sbin/cryptsetup open --key-file %d/volume_key /var/lib/bdz-private/config.luks bdzprivate-config
+ExecStartPost=/usr/bin/install -o 997 -g 997 -m 0400 %d/redis_auth /run/bdzprivate/auth
+ExecStop=/usr/sbin/cryptsetup close bdzprivate-config

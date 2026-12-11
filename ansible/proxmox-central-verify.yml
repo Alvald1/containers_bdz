@@ -1,0 +1,14 @@
+---
+- name: Check that every monitoring replica serves Swarm metrics and logs
+  hosts: host-a:host-b:host-c
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.script:
+        cmd: "../scripts/ha-checks/verify-central.py {{ ansible_host }}"
+        executable: /usr/bin/python3
+      register: receiver
+      until: receiver.rc == 0
+      retries: 12
+      delay: 10
+      changed_when: false

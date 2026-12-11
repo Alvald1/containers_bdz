@@ -1,0 +1,70 @@
+---
+- name: Preserve Omnibus identities on each node's encrypted configuration volume
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.copy:
+        src: ha-app/private-start.sh
+        dest: /etc/bdz-ha-app/private-start.sh
+        mode: '0555'
+    - ansible.builtin.shell: |
+        set -eu
+        test "$(findmnt -rn -o SOURCE -M /run/bdzprivate/config)" = /dev/mapper/bdzprivate-config
+        install -d -m 0700 /run/bdzprivate/config/omnibus
+        for role in web gitaly praefect; do
+          dest=/run/bdzprivate/config/omnibus/$role
+          if test -d "$dest"; then continue; fi
+          case "$role" in
+            web) src=/srv/bdz/gitlab-web/config ;;
+            *) src=/srv/bdz/git-replicas/$role/config ;;
+          esac
+          stage=$(mktemp -d /run/bdzprivate/config/omnibus/.stage.XXXXXX)
+          if test -d "$src"; then
+            cp -aT "$src" "$stage"
+            diff -qr --no-dereference "$src" "$stage"
+          fi
+          mv -T "$stage" "$dest"
+          echo prepared
+        done
+      register: identities
+      changed_when: "'prepared' in identities.stdout_lines"
+    - name: Keep the collector's Vault identity on encrypted storage
+      ansible.builtin.shell: |
+        set -eu
+        src=/etc/bdz/pki/swarm-monitoring
+        dest=/run/bdzprivate/config/swarm-monitoring
+        if test -L "$src"; then test "$(readlink -f "$src")" = "$dest"; exit 0; fi
+        if ! test -d "$dest"; then
+          tmp=$(mktemp -d /run/bdzprivate/config/.pki.XXXXXX)
+          cp -aT "$src" "$tmp"
+          diff -qr "$src" "$tmp"
+          mv -T "$tmp" "$dest"
+        fi
+        diff -qr "$src" "$dest"
+        test ! -e "$src.before-private"
+        ln -s "$dest" "$src.next"
+        mv -T "$src" "$src.before-private"
+        mv -T "$src.next" "$src" || { mv -T "$src.before-private" "$src"; exit 1; }
+        echo moved
+      register: private_pki
+      changed_when: "'moved' in private_pki.stdout_lines"
+    - ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        mode: '0755'
+    - ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/bdz-private.conf
+        content: |
+          [Unit]
+          RequiresMountsFor=/run/bdzprivate/config
+        mode: '0644'
+      register: dependency
+    - ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: dependency.changed
+    - ansible.builtin.copy:
+        dest: /etc/bdz-ha-app/private-omnibus
+        content: "Use encrypted identities and in-memory generated config.\n"
+        mode: '0600'

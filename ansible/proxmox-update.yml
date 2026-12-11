@@ -1,0 +1,36 @@
+---
+- name: Require the established cluster before updating application services
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        test ! -f /etc/bdz-fresh-install
+        test -f /etc/bdz-ha-app/private-omnibus
+        if mountpoint -q /srv/bdz-ha; then test -s /srv/bdz-ha/monitoring/grafana/grafana.db; fi
+        for marker in /etc/bdz-ha-app/migrated /etc/bdz-ha-valkey/legacy-retired /etc/bdz-gitaly-cluster/clients-enabled; do
+          test -f "$marker"
+        done
+        test "$(docker stack services --format '{% raw %}{{.Name}}{% endraw %}' bdz | wc -l)" -eq 9
+        test "$(docker stack services --format '{% raw %}{{.Name}}{% endraw %}' bdzrepo | wc -l)" -eq 4
+        test "$(docker stack services --format '{% raw %}{{.Name}}{% endraw %}' bdzmon | wc -l)" -eq 2
+      changed_when: false
+
+- import_playbook: ha-storage-verify.yml
+- import_playbook: valkey-verify.yml
+- import_playbook: proxmox-gitaly-stage.yml
+  vars: {praefect_db_ready: true}
+
+- name: Reconcile the deployed GitLab release
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - ansible.builtin.import_tasks: ha-app-detect.yml
+  roles: [gitlab]
+
+- import_playbook: proxmox-observability.yml
+- import_playbook: verify.yml
+- import_playbook: proxmox-config-verify.yml

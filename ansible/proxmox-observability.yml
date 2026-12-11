@@ -63,6 +63,12 @@
         dest: /etc/systemd/system/bdz-ha-monitoring.service
         mode: '0644'
       tags: [monitoring_prepare]
+    - name: Validate collector configuration and its client identity before rollout
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --pull=never, --network=none, -v, /etc/bdz/pki/swarm-monitoring:/pki:ro,
+               -v, /opt/containers-bdz/observability-ha/config.alloy:/config.alloy:ro,
+               'grafana/alloy:v1.12.2', validate, /config.alloy]
+      changed_when: false
     - name: Validate Compose without touching running containers
       ansible.builtin.command: docker compose -f /opt/containers-bdz/observability-ha/stateful.yml config --quiet
       changed_when: false
@@ -96,6 +102,39 @@
       ansible.builtin.command: systemctl is-active --quiet bdz-ha-apps.target
       changed_when: false
       when: monitoring_mount.rc == 0
+    - name: Initialize monitoring on the replicated volume of a fresh installation
+      when: monitoring_mount.rc == 0
+      block:
+        - ansible.builtin.stat:
+            path: /etc/bdz-fresh-install
+          register: fresh_install
+        - ansible.builtin.stat:
+            path: /srv/bdz-ha/monitoring/grafana/grafana.db
+          register: grafana_db
+        - name: Prepare empty volumes before first startup
+          when: fresh_install.stat.exists and not grafana_db.stat.exists
+          block:
+            - ansible.builtin.file:
+                path: "/srv/bdz-ha/monitoring/{{ item.name }}"
+                state: directory
+                owner: "{{ item.uid }}"
+                mode: '0700'
+              loop:
+                - {name: prometheus, uid: '65534'}
+                - {name: prometheus/wal, uid: '65534'}
+                - {name: loki, uid: '10001'}
+                - {name: grafana, uid: '472'}
+            - ansible.builtin.shell: |
+                set -eu
+                umask 077
+                openssl rand -hex 32 > /srv/bdz-ha/monitoring/grafana_admin
+                chown 472:0 /srv/bdz-ha/monitoring/grafana_admin
+                chmod 0400 /srv/bdz-ha/monitoring/grafana_admin
+              args: {creates: /srv/bdz-ha/monitoring/grafana_admin}
+            - ansible.builtin.command: docker compose -f /opt/containers-bdz/observability-ha/stateful.yml up -d --no-deps --pull never grafana
+            - ansible.builtin.wait_for:
+                path: /srv/bdz-ha/monitoring/grafana/grafana.db
+                timeout: 90
     - name: Require the migrated Grafana database and bootstrap secret
       ansible.builtin.shell: test -s /srv/bdz-ha/monitoring/grafana/grafana.db && test -s /srv/bdz-ha/monitoring/grafana_admin
       changed_when: false
@@ -140,6 +179,8 @@
               version: '3.8'
               services:
                 alloy:
+                  labels:
+                    bdz.alloy.config: "{{ lookup('file', playbook_dir + '/observability/config.alloy') | hash('sha256') }}"
                   extra_hosts:
                     - "prometheus:{{ monitoring_addresses[0].split('/')[0] }}"
                     - "loki:{{ monitoring_addresses[0].split('/')[0] }}"

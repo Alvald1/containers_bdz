@@ -1,0 +1,44 @@
+---
+- name: Retire superseded plaintext files after rolling out the private mounts
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.script:
+        cmd: ha-app/retire-private-copies.py
+        executable: /usr/bin/python3
+      register: archives
+      changed_when: not archives.stdout.startswith('0 config')
+    - ansible.builtin.debug:
+        msg: "{{ archives.stdout | trim }}"
+    - name: Wait for the local collector to mount its protected identity
+      ansible.builtin.shell: |
+        set -eu
+        collector=$(docker ps -q --filter label=com.docker.swarm.service.name=bdzmon_alloy)
+        test -n "$collector"
+        docker inspect --format '{% raw %}{{range .Mounts}}{{println .Source .Destination}}{{end}}{% endraw %}' "$collector" | grep -Fx '/run/bdzprivate/config/swarm-monitoring /pki'
+      register: current_collector
+      until: current_collector.rc == 0
+      retries: 45
+      delay: 4
+      changed_when: false
+    - name: Retire the matching plaintext copy of the old collector key
+      ansible.builtin.shell: |
+        set -eu
+        old=/etc/bdz/pki/swarm-monitoring.before-private
+        if ! test -d "$old"; then exit 0; fi
+        dest=$(readlink -f /etc/bdz/pki/swarm-monitoring)
+        test "$dest" = /run/bdzprivate/config/swarm-monitoring
+        collector=$(docker ps -q --filter label=com.docker.swarm.service.name=bdzmon_alloy)
+        docker inspect --format '{% raw %}{{range .Mounts}}{{println .Source .Destination}}{{end}}{% endraw %}' "$collector" | grep -Fx "$dest /pki"
+        for file in tls.key tls.crt ca.crt issued-san; do
+          if test -f "$old/$file"; then
+            cmp -s "$old/$file" "$dest/$file"
+            rm -- "$old/$file"
+          fi
+        done
+        rmdir "$old"
+        echo retired
+      register: pki_retired
+      changed_when: "'retired' in pki_retired.stdout_lines"

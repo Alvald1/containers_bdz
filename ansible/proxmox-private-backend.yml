@@ -1,0 +1,69 @@
+---
+- name: Protect the previous default Gitaly configuration on every potential owner
+  hosts: swarm_managers
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  vars:
+    omnibus_private: true
+    valkey_legacy_retired: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -euo pipefail
+        test -f /etc/bdz-ha-app/private-omnibus
+        test -f /etc/bdz-ha-valkey/legacy-retired
+        test "$(findmnt -rn -o SOURCE -M /run/bdzprivate/config)" = /dev/mapper/bdzprivate-config
+        root=/run/bdzprivate/config
+        web=$(docker ps -q --filter health=healthy --filter label=com.docker.swarm.service.name=bdz_gitlab)
+        test -n "$web"
+        umask 077
+        install -d -m 0700 "$root/legacy-auth"
+        if ! test -s "$root/legacy-auth/gitaly_auth"; then
+          docker exec "$web" cat /run/secrets/gitaly_auth > "$root/legacy-auth/.new"
+          test -s "$root/legacy-auth/.new"
+          mv "$root/legacy-auth/.new" "$root/legacy-auth/gitaly_auth"
+        fi
+        if ! test -d "$root/omnibus/legacy"; then
+          stage=$(mktemp -d "$root/omnibus/.legacy.XXXXXX")
+          docker exec "$web" cat /run/secrets/gitlab_identity | tar -xf - -C "$stage"
+          test -s "$stage/gitlab-secrets.json"
+          mv -T "$stage" "$root/omnibus/legacy"
+        fi
+        if mountpoint -q /srv/bdz-ha; then
+          if test -f /srv/bdz-ha/gitlab/auth/gitaly_auth; then
+            cmp -s /srv/bdz-ha/gitlab/auth/gitaly_auth "$root/legacy-auth/gitaly_auth"
+          fi
+          install -d /srv/bdz-ha/gitlab/backend-data/gitaly/run
+        fi
+      args: {executable: /bin/bash}
+      no_log: true
+    - ansible.builtin.template:
+        src: ha-app/backend.service.j2
+        dest: /etc/systemd/system/bdz-gitlab-backend.service
+        mode: '0644'
+    - ansible.builtin.command: mountpoint -q /srv/bdz-ha
+      register: owner
+      changed_when: false
+      failed_when: owner.rc not in [0,1,32]
+    - ansible.builtin.systemd_service:
+        daemon_reload: true
+    - name: Switch the fallback backend only if it still mounts the old credentials
+      when: owner.rc == 0
+      block:
+        - ansible.builtin.command:
+            argv: [docker, inspect, --format, '{% raw %}{{range .Mounts}}{{println .Source}}{{end}}{% endraw %}', bdz-gitlab-backend]
+          register: mounts
+          changed_when: false
+        - ansible.builtin.systemd_service:
+            name: bdz-gitlab-backend
+            state: restarted
+          when: "'/run/bdzprivate/config/legacy-auth' not in mounts.stdout_lines"
+        - ansible.builtin.command: docker exec bdz-gitlab-backend gitlab-ctl status gitaly
+          register: fallback
+          until: fallback.rc == 0
+          retries: 90
+          delay: 3
+          changed_when: false
+        - ansible.builtin.script: ha-app/archive-default-config.sh
+          register: fallback_archive
+          changed_when: "'archived' in fallback_archive.stdout_lines"

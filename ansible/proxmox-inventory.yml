@@ -11,7 +11,7 @@ all:
     ansible_pipelining: true
     ansible_ssh_args: -o ControlMaster=auto -o ControlPersist=30s -o IdentitiesOnly=yes
     ansible_ssh_common_args: >-
-      -F {{ (lookup('env', 'HOME') + '/Documents/ChatGPT/bdz_basynya/ansible/vault/workload-ssh.conf') | quote }}
+      -F {{ (inventory_dir + '/../../bdz_basynya/ansible/vault/workload-ssh.conf') | realpath | quote }}
       -o {{ ('UserKnownHostsFile="' + inventory_dir + '/.cache/proxmox-known-hosts"') | quote }}
       -o StrictHostKeyChecking=yes -J {{ proxmox_jump }}
   children:
