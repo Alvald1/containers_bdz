@@ -9,6 +9,110 @@
   },
   "panels": [
     {
+      "id": 8,
+      "title": "История переключений мастеров",
+      "description": "Каждая строка — сервис или репозиторий Gitaly. Цвет и подпись показывают ВМ с ролью лидера по данным опроса каждые 30 секунд. Оранжевый — пересечение наблюдений о разных лидерах, пропуск — нет свежих данных. Показания старше 90 секунд исключаются.",
+      "type": "state-timeline",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (\n  (bdz_service_primary{instance=\"containers-bdz-manager-1\"}\n   or bdz_service_primary{instance=\"containers-bdz-manager-2\"} * 2\n   or bdz_service_primary{instance=\"containers-bdz-manager-3\"} * 4)\n  and on(instance) (node_textfile_mtime_seconds{file=~\"(.*/)?leaders[.]prom\",instance=~\"containers-bdz-manager-[123]\"} > time() - 90)\n)",
+          "instant": false,
+          "range": true,
+          "interval": "30s",
+          "legendFormat": "{{service}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (repository_id) (\n  (bdz_gitaly_repository_primary{instance=\"containers-bdz-manager-1\"}\n   or bdz_gitaly_repository_primary{instance=\"containers-bdz-manager-2\"} * 2\n   or bdz_gitaly_repository_primary{instance=\"containers-bdz-manager-3\"} * 4)\n  and on(instance) (node_textfile_mtime_seconds{file=~\"(.*/)?leaders[.]prom\",instance=~\"containers-bdz-manager-[123]\"} > time() - 90)\n)",
+          "instant": false,
+          "range": true,
+          "interval": "30s",
+          "legendFormat": "Gitaly · репозиторий {{repository_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "spanNulls": false,
+            "lineWidth": 0,
+            "fillOpacity": 90
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Лидер не виден",
+                  "color": "gray"
+                },
+                "1": {
+                  "text": "manager-1",
+                  "color": "blue"
+                },
+                "2": {
+                  "text": "manager-2",
+                  "color": "green"
+                },
+                "4": {
+                  "text": "manager-3",
+                  "color": "purple"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "3": {
+                  "text": "Несколько узлов сообщают primary",
+                  "color": "orange"
+                },
+                "5": {
+                  "text": "Несколько узлов сообщают primary",
+                  "color": "orange"
+                },
+                "6": {
+                  "text": "Несколько узлов сообщают primary",
+                  "color": "orange"
+                },
+                "7": {
+                  "text": "Несколько узлов сообщают primary",
+                  "color": "orange"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "rowHeight": 0.85,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
       "id": 1,
       "title": "Swarm · лидер Raft",
       "description": "Менеджер, который координирует Swarm. Данные старше 90 секунд скрыты.",
@@ -19,7 +123,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -61,7 +165,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 0,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -103,7 +207,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 0,
+        "y": 10,
         "w": 8,
         "h": 4
       },
@@ -145,7 +249,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 14,
         "w": 8,
         "h": 4
       },
@@ -187,7 +291,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 4,
+        "y": 14,
         "w": 8,
         "h": 4
       },
@@ -229,7 +333,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 4,
+        "y": 14,
         "w": 8,
         "h": 4
       },
@@ -265,7 +369,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 18,
         "w": 24,
         "h": 8
       },

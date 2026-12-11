@@ -67,6 +67,7 @@ python3 scripts/check-rollout.py bash scripts/proxmox-deploy.sh --existing
 Дашборд [«Мастера сервисов»](https://grafana.teleport.gribovka.ru/d/bdz-swarm-leaders)
 показывает ВМ с текущим лидером Swarm, PostgreSQL, Valkey, etcd и DRBD.
 Для Gitaly он показывает primary каждого репозитория по внутреннему ID Praefect.
+На шкале «История переключений мастеров» цвет показывает, какая ВМ была лидером в выбранном интервале.
 Первая страница входа принадлежит Teleport. Учётной записи `alvald1`
 назначена роль `containers-bdz-apps`. После входа в Teleport пройдите
 авторизацию в самом приложении (GitLab — `root`, Grafana — `admin`).
