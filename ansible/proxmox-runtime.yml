@@ -1,0 +1,65 @@
+---
+- name: Подготовить Docker и Compose на сервисных ВМ
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  vars:
+    ansible_pipelining: true
+    ansible_ssh_args: >-
+      -o ControlMaster=auto -o ControlPersist=15s -o ControlPath=~/.ansible/cp/bdz-containers-%C
+      -o ExitOnForwardFailure=yes -R 127.0.0.1:18780:mirror.yandex.ru:80
+  tasks:
+    - name: Проверить версии установленных пакетов
+      ansible.builtin.package_facts:
+        manager: apt
+
+    - name: Установить контейнерный runtime из подписанного архива Ubuntu
+      when: "'docker.io' not in ansible_facts.packages or 'python3-jsondiff' not in ansible_facts.packages or 'python3-docker' not in ansible_facts.packages or 'docker-compose-v2' not in ansible_facts.packages"
+      block:
+        - ansible.builtin.tempfile:
+            state: directory
+          register: runtime_apt
+        - ansible.builtin.copy:
+            dest: "{{ runtime_apt.path }}/ubuntu.list"
+            mode: '0644'
+            content: |
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-updates main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-security main universe
+        - name: Обновить индексы и установить Docker с Compose
+          ansible.builtin.command: >-
+            apt-get -o Dir::Etc::sourcelist={{ runtime_apt.path }}/ubuntu.list -o Dir::Etc::sourceparts=-
+            -o Acquire::http::Proxy=http://127.0.0.1:18780 -o Acquire::Languages=none -o APT::Get::List-Cleanup=false
+            -o DPkg::Lock::Timeout=180 {{ item }}
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+          loop:
+            - '--error-on=any update'
+            - '--no-install-recommends -y install docker.io docker-compose-v2 python3-docker python3-jsondiff python3-requests python3-yaml'
+      always:
+        - ansible.builtin.file:
+            path: "{{ runtime_apt.path }}"
+            state: absent
+          when: runtime_apt.path is defined
+
+    - name: Согласовать MTU контейнерной сети с фабрикой
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        mode: '0644'
+        content: |
+          {
+            "mtu": 1350,
+            "default-network-opts": {"bridge": {"com.docker.network.driver.mtu": "1350"}, "overlay": {"com.docker.network.driver.mtu": "1300"}},
+            "log-driver": "json-file",
+            "log-opts": {"max-size": "10m", "max-file": "3"}
+          }
+        validate: /usr/bin/dockerd --validate --config-file %s
+      register: docker_config
+
+    - ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: "{{ 'restarted' if docker_config.changed else 'started' }}"
+
+    - ansible.builtin.command: docker compose version
+      changed_when: false

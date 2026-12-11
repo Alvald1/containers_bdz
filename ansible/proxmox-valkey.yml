@@ -1,0 +1,77 @@
+---
+- name: Maintain three persistent Valkey nodes and three independent Sentinel voters
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require the three application guests
+      ansible.builtin.assert:
+        that: groups.swarm_managers | sort == ['manager-1', 'manager-2', 'manager-3']
+    - name: Protect Valkey authentication and data directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        mode: '0700'
+      loop:
+        - {path: /etc/bdz-ha-valkey, owner: root}
+        - {path: /srv/bdz/valkey, owner: root}
+        - {path: /srv/bdz/valkey/server, owner: '997'}
+        - {path: /srv/bdz/valkey/sentinel, owner: '997'}
+    - name: Install the existing GitLab credential locally with restricted access
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        web=$(docker ps -q --filter label=com.docker.swarm.service.name=bdz_gitlab)
+        tmp=$(mktemp /etc/bdz-ha-valkey/auth.XXXXXX)
+        trap 'rm -f "$tmp"' EXIT
+        docker exec "$web" cat /run/secrets/redis_auth > "$tmp"
+        test -s "$tmp"
+        chown 997:997 "$tmp"
+        chmod 0400 "$tmp"
+        mv "$tmp" /etc/bdz-ha-valkey/auth
+      args: {creates: /etc/bdz-ha-valkey/auth}
+      no_log: true
+    - name: Restrict the private service ports before listening
+      ansible.builtin.template:
+        src: ha-app/filter.sh.j2
+        dest: /etc/bdz-ha-app/filter.sh
+        mode: '0644'
+      register: valkey_filter
+    - name: Apply additive rules without restarting dependent services
+      ansible.builtin.command: /bin/bash /etc/bdz-ha-app/filter.sh
+      when: valkey_filter.changed
+    - ansible.builtin.systemd_service:
+        name: bdz-gitlab-filter
+        state: started
+        enabled: true
+    - name: Install local administrative CLI
+      ansible.builtin.copy:
+        src: valkey/cli.sh
+        dest: /usr/local/sbin/bdz-valkey
+        mode: '0750'
+    - name: Read existing persistent configs
+      ansible.builtin.stat:
+        path: "/srv/bdz/valkey/{{ item }}/node.conf"
+      loop: [server, sentinel]
+      register: valkey_configs
+    - name: Seed only a new instance from the explicitly verified current master
+      when: not valkey_config.stat.exists
+      ansible.builtin.include_tasks: valkey/seed.yml
+      loop: "{{ valkey_configs.results }}"
+      loop_control:
+        label: "{{ valkey_config.item }}"
+        loop_var: valkey_config
+    - ansible.builtin.template:
+        src: valkey/unit.j2
+        dest: /etc/systemd/system/bdz-valkey@.service
+        mode: '0644'
+      register: valkey_unit
+    - name: Start persistent server and Sentinel
+      ansible.builtin.systemd_service:
+        name: "bdz-valkey@{{ item }}.service"
+        enabled: true
+        daemon_reload: true
+        state: started
+      loop: "{{ valkey_services | default(['server','sentinel']) }}"

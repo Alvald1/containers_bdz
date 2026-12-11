@@ -10,7 +10,7 @@ resource "cloudru_evolution_compute_disk" "boot" {
   disk_type  = { id = try(local.disk_type.id, null) }
   image      = { id = try(local.image.id, null) }
 
-  depends_on = [cloudru_evolution_vpc_vpc.bdz]
+  depends_on = [data.cloudru_evolution_vpc_vpc_collection.project]
 
   lifecycle {
     precondition {

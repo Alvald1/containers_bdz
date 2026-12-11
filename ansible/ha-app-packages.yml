@@ -1,0 +1,44 @@
+---
+- name: Install NFS tools on the three GitLab managers
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  vars:
+    ansible_ssh_args: >-
+      -o ControlMaster=auto -o ControlPersist=15s -o ControlPath=~/.ansible/cp/bdz-ha-files-%C
+      -o ExitOnForwardFailure=yes -R 127.0.0.1:18787:mirror.yandex.ru:80
+  tasks:
+    - ansible.builtin.package_facts:
+        manager: apt
+    - name: Install the NFSv4 server and client without activating a default export
+      when: "'nfs-ganesha-vfs' not in ansible_facts.packages or 'nfs-common' not in ansible_facts.packages"
+      block:
+        - ansible.builtin.tempfile:
+            state: directory
+          register: apt_stage
+        - ansible.builtin.copy:
+            dest: "{{ apt_stage.path }}/ubuntu.list"
+            mode: '0644'
+            content: |
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-updates main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-security main universe
+        - name: Keep the package service stopped while DRBD owns the export
+          ansible.builtin.systemd_service:
+            name: nfs-ganesha.service
+            masked: true
+        - name: Install the signed Ubuntu packages through the SSH forward
+          ansible.builtin.command: >-
+            apt-get -o Dir::Etc::sourcelist={{ apt_stage.path }}/ubuntu.list -o Dir::Etc::sourceparts=-
+            -o Acquire::http::Proxy=http://127.0.0.1:18787 -o Acquire::Languages=none -o APT::Get::List-Cleanup=false
+            -o DPkg::Lock::Timeout=300 {{ item }}
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+          loop:
+            - '--error-on=any update'
+            - '--no-install-recommends -y install nfs-common nfs-ganesha nfs-ganesha-vfs'
+      always:
+        - ansible.builtin.file:
+            path: "{{ apt_stage.path }}"
+            state: absent
+          when: apt_stage.path is defined

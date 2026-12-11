@@ -1,0 +1,13 @@
+---
+- ansible.builtin.assert:
+    that:
+      - valkey_seed_host in (groups.swarm_managers | map('extract', hostvars, 'ansible_host') | list)
+      - valkey_seed_port | int in [6379, 6380]
+    fail_msg: Supply the verified current master as valkey_seed_host and valkey_seed_port.
+- ansible.builtin.template:
+    src: "valkey/{{ valkey_config.item }}.conf.j2"
+    dest: "/etc/bdz-ha-valkey/{{ valkey_config.item }}.seed"
+    mode: '0600'
+- ansible.builtin.script: "valkey/bootstrap.py {{ valkey_config.item }}"
+  args: {executable: /usr/bin/python3}
+  no_log: true

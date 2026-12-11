@@ -1,0 +1,22 @@
+[Unit]
+Description=Prometheus, Loki and Grafana on the active replicated filesystem
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/srv/bdz-ha
+PartOf=bdz-ha-apps.target
+AssertPathIsMountPoint=/srv/bdz-ha
+
+[Service]
+WorkingDirectory=/opt/containers-bdz/observability-ha
+ExecStartPre=/usr/bin/test -s /srv/bdz-ha/monitoring/grafana/grafana.db
+ExecStartPre=/usr/bin/test -s /srv/bdz-ha/monitoring/grafana_admin
+ExecStartPre=/usr/bin/test -d /srv/bdz-ha/monitoring/prometheus/wal
+ExecStartPre=/usr/bin/test -d /srv/bdz-ha/monitoring/loki/wal
+ExecStart=/usr/bin/docker compose -f stateful.yml up --pull never --no-build --abort-on-container-exit
+ExecStop=/usr/bin/docker compose -f stateful.yml down --timeout 45
+TimeoutStopSec=90s
+Restart=always
+RestartSec=3s
+
+[Install]
+WantedBy=bdz-ha-apps.target

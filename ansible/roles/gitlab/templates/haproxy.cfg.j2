@@ -27,3 +27,16 @@ backend postgres_primary
 {% for node in groups['swarm_managers'] %}
     server postgres-{{ loop.index }} postgres-{{ loop.index }}:5432 check port 8008 resolvers docker init-addr libc,none
 {% endfor %}
+
+{% if gitlab_ha | default(false) %}
+{% for name, port in [('gitaly', 8075)] + ([] if gitlab_valkey_enabled | default(false) else [('redis', 6379)]) %}
+listen {{ name }}
+    bind :{{ port }}
+    timeout connect 8s
+    timeout check 8s
+    default-server inter 5s fall 3 rise 1 on-marked-down shutdown-sessions
+{% for node in groups['swarm_managers'] %}
+    server {{ node }} {{ hostvars[node].ansible_host }}:{{ port }} check
+{% endfor %}
+{% endfor %}
+{% endif %}

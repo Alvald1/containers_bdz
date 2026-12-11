@@ -1,0 +1,26 @@
+---
+- name: Read local and replicated evidence of a migrated GitLab
+  ansible.builtin.shell: |
+    if test -f /etc/bdz-ha-app/migrated || { mountpoint -q /srv/bdz-ha && test -f /srv/bdz-ha/gitlab/.ready; }; then
+      echo migrated
+    else
+      echo initial
+    fi
+  register: gitlab_ha_evidence
+  changed_when: false
+
+- name: Read the current application service topology
+  ansible.builtin.command:
+    argv: [docker, service, ls, --filter, label=bdz.gitlab.ha=true, --quiet]
+  register: gitlab_ha_service
+  changed_when: false
+  run_once: true
+
+- name: Preserve the migrated application topology across redeployments
+  ansible.builtin.set_fact:
+    gitlab_ha: >-
+      {{ gitlab_ha_service.stdout | trim | length > 0
+         or ansible_play_hosts | map('extract', hostvars, 'gitlab_ha_evidence')
+            | selectattr('stdout', 'equalto', 'migrated') | list | length > 0 }}
+
+- ansible.builtin.import_tasks: valkey/detect.yml

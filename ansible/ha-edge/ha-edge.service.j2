@@ -1,0 +1,14 @@
+[Unit]
+Description=HAProxy for the private BDZ GitLab and Grafana VIP
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+[Service]
+ExecStartPre=/usr/sbin/ip address replace {{ edge_vip }}/32 dev lo
+ExecStartPre=-/usr/bin/docker rm -f bdz-ingress-proxy
+ExecStart=/usr/bin/docker run --rm --name bdz-ingress-proxy --pull=never --network host --read-only --cap-drop ALL --security-opt no-new-privileges --memory 64m -v /etc/bdz-ha-edge/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro {{ haproxy_image }}
+ExecStop=/usr/bin/docker stop --time 4 bdz-ingress-proxy
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

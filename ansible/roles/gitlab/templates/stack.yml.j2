@@ -41,6 +41,9 @@ services:
       PG_NODE_NAME: postgres-{{ loop.index }}
     volumes:
       - /srv/bdz/postgres:/var/lib/postgresql/data
+{% if repo_pg_access | default(false) %}
+      - /etc/bdz-gitaly-cluster/postgres-entrypoint.py:/usr/local/bin/postgres-entrypoint.py:ro
+{% endif %}
     networks: [database, coordination]
     secrets:
 {% for secret in ['postgres_password', 'replication_password', 'patroni_api_password', 'gitlab_db_password'] %}
@@ -84,19 +87,48 @@ services:
 
   gitlab:
     image: {{ gitlab_image }}
+{% if repo_clients_enabled | default(false) %}
+    extra_hosts:
+      - "postgres:{{ repo_db_proxy_vip }}"
+{% endif %}
+{% if gitlab_ha | default(false) %}
+    hostname: "{{ '{{.Node.Hostname}}' }}"
+    command: ["/bin/bash", "-ec", "tar -xf /run/secrets/gitlab_identity -C /etc/gitlab; exec /assets/init-container"]
+{% else %}
     hostname: {{ gitlab_external_url | urlsplit('hostname') }}
+{% endif %}
     environment:
       GITLAB_OMNIBUS_CONFIG: "from_file('/omnibus_config.rb')"
     configs:
       - source: gitlab
         target: /omnibus_config.rb
     secrets:
+{% if repo_clients_enabled | default(false) %}
+      - {source: praefect_external, target: praefect_external, mode: 0400}
+{% endif %}
+{% if gitlab_ha | default(false) %}
+{% for secret in ['gitlab_root_password', 'gitlab_db_password', 'gitlab_identity', 'gitaly_auth', 'redis_auth'] %}
+      - source: {{ secret }}
+        target: {{ secret }}
+        mode: 0400
+{% endfor %}
+{% else %}
       - gitlab_root_password
       - gitlab_db_password
+{% endif %}
     volumes:
+{% if gitlab_ha | default(false) %}
+      - /srv/bdz/gitlab-web/config:/etc/gitlab
+      - /srv/bdz/gitlab-web/logs:/var/log/gitlab
+      - /srv/bdz/gitlab-web/data:/var/opt/gitlab
+      - gitlab_shared:/var/opt/gitlab/gitlab-rails/shared
+      - gitlab_uploads:/var/opt/gitlab/gitlab-rails/uploads
+      - gitlab_builds:/var/opt/gitlab/gitlab-ci/builds
+{% else %}
       - /srv/bdz/gitlab/config:/etc/gitlab
       - /srv/bdz/gitlab/logs:/var/log/gitlab
       - /srv/bdz/gitlab/data:/var/opt/gitlab
+{% endif %}
       - type: tmpfs
         target: /dev/shm
         tmpfs:
@@ -108,19 +140,32 @@ services:
         protocol: tcp
         mode: ingress
     healthcheck:
+{% if gitlab_ha | default(false) %}
+      test: [CMD, /opt/gitlab/embedded/bin/curl, --fail, --silent, --max-time, '10', --header, 'Host: {{ gitlab_external_url | urlsplit("hostname") }}', 'http://127.0.0.1/-/readiness?all=1']
+{% else %}
       test: [CMD, /opt/gitlab/bin/gitlab-healthcheck, --fail, --max-time, '10']
+{% endif %}
       interval: 30s
       timeout: 15s
       start_period: 600s
       retries: 10
     stop_grace_period: 120s
     deploy:
+{% if gitlab_ha | default(false) %}
+      labels:
+        bdz.gitlab.ha: "true"
+      replicas: 3
+      placement:
+        max_replicas_per_node: 1
+        constraints: [node.role == manager]
+{% else %}
       replicas: 1
       placement:
         constraints: [node.labels.bdz_node == {{ gitlab_data_node }}]
+{% endif %}
       resources:
         limits:
-          memory: 6G
+          memory: {{ gitlab_memory_limit | default('6G') }}
       update_config:
         order: stop-first
 
@@ -147,10 +192,25 @@ services:
         delay: 5s
         order: stop-first
 
+{% if gitlab_ha | default(false) %}
+volumes:
+{% for item in ['shared', 'uploads', 'builds'] %}
+  gitlab_{{ item }}:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=127.0.0.1,port=12049,nfsvers=4.1,proto=tcp,hard,sync,timeo=30,retrans=2"
+      device: ":/files/{{ item }}"
+{% endfor %}
+{% endif %}
 networks:
 {% for name, subnet in [('frontend', '172.30.10.0/24'), ('backend', '172.30.20.0/24'), ('database', '172.30.30.0/24'), ('coordination', '172.30.40.0/24')] %}
   {{ name }}:
     driver: overlay
+{% if swarm_overlay_mtu is defined %}
+    driver_opts:
+      com.docker.network.driver.mtu: "{{ swarm_overlay_mtu }}"
+{% endif %}
     ipam:
       config:
         - subnet: {{ subnet }}
@@ -168,8 +228,13 @@ configs:
     name: {{ gitlab_haproxy_config.config_name }}
 
 secrets:
-{% for secret in ['postgres_password', 'replication_password', 'patroni_api_password', 'gitlab_db_password', 'gitlab_root_password'] %}
+{% for secret in ['postgres_password', 'replication_password', 'patroni_api_password', 'gitlab_db_password', 'gitlab_root_password'] + (['gitlab_identity', 'redis_auth', 'gitaly_auth'] if gitlab_ha | default(false) else []) %}
   {{ secret }}:
     external: true
     name: {{ stack_name }}_{{ secret }}
 {% endfor %}
+{% if repo_clients_enabled | default(false) %}
+  praefect_external:
+    external: true
+    name: bdzrepo_external
+{% endif %}

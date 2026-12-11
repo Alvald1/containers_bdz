@@ -1,0 +1,12 @@
+---
+# Keep the SHA-tagged PostgreSQL image and its normal entrypoint. Mount a copy
+# with the one additional HBA row, under the same path used by that image.
+- name: Match the pinned source before adding Praefect access
+  ansible.builtin.assert:
+    that: pg_base.count(pg_anchor) == 1
+- name: Install the narrow HBA variant of the PostgreSQL entrypoint
+  ansible.builtin.copy:
+    content: "{{ pg_base | replace(pg_anchor, pg_anchor + '\n                \"host praefect_production praefect 172.30.30.0/24 scram-sha-256\",') }}\n"
+    dest: /etc/bdz-gitaly-cluster/postgres-entrypoint.py
+    mode: '0555'
+    validate: '/usr/bin/python3 -m py_compile %s'

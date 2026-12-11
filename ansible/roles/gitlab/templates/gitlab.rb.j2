@@ -2,6 +2,15 @@ external_url '{{ gitlab_external_url }}'
 letsencrypt['enable'] = false
 nginx['listen_port'] = 80
 nginx['listen_https'] = false
+{% if gitlab_external_url | urlsplit('scheme') == 'https' %}
+nginx['proxy_set_headers'] = {
+  'X-Forwarded-Proto' => 'https',
+  'X-Forwarded-Ssl' => 'on'
+}
+{% endif %}
+{% if gitlab_ssh_host is defined %}
+gitlab_rails['gitlab_ssh_host'] = '{{ gitlab_ssh_host }}'
+{% endif %}
 gitlab_rails['gitlab_shell_ssh_port'] = {{ gitlab_ssh_port }}
 gitlab_rails['initial_root_password'] = File.read('/run/secrets/gitlab_root_password').strip
 gitlab_rails['display_initial_root_password'] = false
@@ -18,8 +27,41 @@ gitlab_rails['db_username'] = 'gitlab'
 gitlab_rails['db_password'] = File.read('/run/secrets/gitlab_db_password').strip
 
 # Учебный стенд: оставляем ресурсы PostgreSQL и системным службам.
-puma['worker_processes'] = 2
+puma['worker_processes'] = {{ gitlab_puma_workers | default(2) }}
 sidekiq['concurrency'] = 5
 prometheus_monitoring['enable'] = false
 gitlab_kas['enable'] = false
 gitlab_rails['gitlab_signup_enabled'] = false
+
+{% if gitlab_ha | default(false) %}
+# Rails and background workers share one database, queue, repository store and identity.
+gitlab_rails['auto_migrate'] = false
+{% if gitlab_valkey_enabled | default(false) %}
+redis['master_name'] = 'bdz-gitlab'
+redis['master_password'] = File.read('/run/secrets/redis_auth').strip
+gitlab_rails['redis_sentinels_password'] = File.read('/run/secrets/redis_auth').strip
+gitlab_rails['redis_sentinels'] = [
+{% for node in groups.swarm_managers %}
+  { 'host' => '{{ hostvars[node].ansible_host }}', 'port' => 26379 },
+{% endfor %}
+]
+{% else %}
+gitlab_rails['redis_host'] = 'postgres'
+gitlab_rails['redis_port'] = 6379
+{% endif %}
+gitlab_rails['redis_password'] = File.read('/run/secrets/redis_auth').strip
+gitlab_rails['repositories_storages'] = {
+  'default' => {
+    'gitaly_address' => 'tcp://postgres:8075',
+    'gitaly_token' => File.read('/run/secrets/gitaly_auth').strip
+  },
+{% if repo_clients_enabled | default(false) %}
+  'ha-repositories' => {
+    'gitaly_address' => 'tcp://{{ repo_praefect_vip }}:2305',
+    'gitaly_token' => File.read('/run/secrets/praefect_external').strip
+  },
+{% endif %}
+}
+redis['enable'] = false
+gitaly['enable'] = false
+{% endif %}

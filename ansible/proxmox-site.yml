@@ -1,0 +1,50 @@
+---
+- import_playbook: proxmox-runtime.yml
+
+- name: Load application images and configure the three managers
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Load verified cached images over SSH
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../scripts/load-proxmox-image.py"
+          - "{{ playbook_dir }}/.cache/proxmox-images/{{ item }}.tar"
+          - "{{ hostvars[inventory_hostname].ansible_ssh_common_args }}"
+          - "{{ hostvars[inventory_hostname].ansible_user }}@{{ hostvars[inventory_hostname].ansible_host }}"
+      loop: >-
+        {{ ['hello', 'nginx', 'haproxy', 'etcd', 'alloy', 'prometheus', 'grafana', 'loki']
+           + ['postgres', 'gitlab'] }}
+      delegate_to: localhost
+      become: false
+      register: preload
+      changed_when: "'loaded' in preload.stdout"
+      tags: [images]
+    - name: Initialize and verify Swarm
+      ansible.builtin.import_role:
+        name: swarm
+      tags: [swarm]
+
+- import_playbook: smoke.yml
+  tags: [smoke]
+
+- name: Deploy GitLab with the verified cached PostgreSQL image
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Detect an existing HA migration independently of the Swarm service
+      ansible.builtin.import_tasks: ha-app-detect.yml
+      tags: [application, valkey]
+  roles:
+    - role: gitlab
+      tags: [application]
+
+- import_playbook: proxmox-observability.yml
+  tags: [observability]
+
+- import_playbook: proxmox-valkey.yml
+  when: gitlab_valkey_enabled | default(false)
+  tags: [valkey]

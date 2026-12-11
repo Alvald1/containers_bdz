@@ -1,0 +1,40 @@
+---
+- name: Validate three real Sentinel-enabled GitLab clients before freezing writes
+  hosts: swarm_managers
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        cid=$(docker ps -q --filter health=healthy --filter label=com.docker.swarm.service.name=bdz_gitlab)
+        test -n "$cid"
+        docker exec "$cid" grep -q "redis_sentinels_password" /omnibus_config.rb
+        docker exec "$cid" curl -fsS --max-time 8 'http://127.0.0.1/-/readiness?all=1' >/dev/null
+        docker exec "$cid" grep -q bdz-gitlab /var/opt/gitlab/gitlab-rails/etc/resque.yml
+      register: application_ready
+      changed_when: false
+      until: application_ready.rc == 0
+      retries: 90
+      delay: 5
+- name: Promote one of the three Valkey replicas and retire the original Redis writer
+  hosts: swarm_managers
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - ansible.builtin.assert:
+        that: valkey_legacy_host in (groups.swarm_managers | map('extract', hostvars, 'ansible_host') | list)
+      run_once: true
+    - name: Confirm the source is the one live storage owner
+      ansible.builtin.command: mountpoint -q /srv/bdz-ha
+      changed_when: false
+      when: ansible_host == valkey_legacy_host
+    - name: Wait for final offsets and promote via the three Sentinels
+      ansible.builtin.script: "valkey/promote.py {{ valkey_legacy_host }}"
+      args: {executable: /usr/bin/python3}
+      register: promoted
+      when: ansible_host == valkey_legacy_host
+    - ansible.builtin.debug:
+        msg: "{{ promoted.stdout }}"
+      when: ansible_host == valkey_legacy_host

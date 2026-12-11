@@ -1,0 +1,14 @@
+global
+  maxconn 128
+defaults
+  mode tcp
+  timeout connect 8s
+  timeout check 8s
+  timeout client 24h
+  timeout server 24h
+listen nfs
+  bind 127.0.0.1:12049
+  default-server inter 5s fall 3 rise 1 on-marked-down shutdown-sessions
+{% for node in groups['swarm_managers'] %}
+  server {{ node }} {{ hostvars[node].ansible_host }}:2049 check
+{% endfor %}

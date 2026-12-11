@@ -1,0 +1,44 @@
+---
+- name: Verify the fully healthy DRBD mesh and its exclusive filesystem
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.command: drbdsetup status --json bdz-ha
+      register: storage_state
+      changed_when: false
+
+    - ansible.builtin.set_fact:
+        storage_resource: "{{ (storage_state.stdout | from_json)[0] }}"
+
+    - ansible.builtin.command: findmnt -rn -o SOURCE,FSTYPE,OPTIONS -M /srv/bdz-ha
+      register: storage_mount
+      changed_when: false
+      failed_when: storage_mount.rc not in [0, 1]
+
+    - name: Require three connected and up-to-date copies and mount only on the primary
+      ansible.builtin.assert:
+        that:
+          - storage_resource.devices[0].quorum
+          - storage_resource.devices[0]['disk-state'] == 'UpToDate'
+          - storage_resource.connections | selectattr('connection-state','equalto','Connected') | list | length == 2
+          - storage_resource.connections | map(attribute='peer_devices') | flatten | selectattr('peer-disk-state','equalto','UpToDate') | list | length == 2
+          - (storage_mount.rc == 0) == (storage_resource.role == 'Primary')
+          - storage_resource.role != 'Primary' or storage_mount.stdout.startswith('/dev/drbd42 ext4 rw,')
+        success_msg: "{{ inventory_hostname }} {{ storage_resource.role }}; {{ storage_mount.stdout | default('standby', true) }}"
+
+    - name: Verify standby mount guard
+      when: storage_resource.role == 'Secondary'
+      ansible.builtin.shell: |
+        set -eu
+        test -z "$(ls -A /srv/bdz-ha)"
+        lsattr -d /srv/bdz-ha | cut -d' ' -f1 | grep -q i
+      changed_when: false
+
+    - name: Require exactly one primary in the entire inventory
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 3
+          - groups.swarm_managers | map('extract',hostvars,'storage_resource') | selectattr('role','equalto','Primary') | list | length == 1
+      run_once: true

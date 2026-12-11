@@ -1,0 +1,163 @@
+---
+- name: Deploy resource monitoring and centralized logs on the new guests
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Create the textfile collector directory
+      ansible.builtin.file:
+        path: /var/lib/bdz-metrics
+        state: directory
+        mode: '0755'
+    - name: Install local per-task CPU, memory and network collector
+      ansible.builtin.copy:
+        src: observability/service-metrics.py
+        dest: /usr/local/bin/bdz-service-metrics
+        mode: '0755'
+    - name: Configure the task sampler
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/bdz-service-metrics.service
+        mode: '0644'
+        content: |
+          [Unit]
+          After=docker.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/bin/bdz-service-metrics
+    - name: Schedule samples every 30 seconds
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/bdz-service-metrics.timer
+        mode: '0644'
+        content: |
+          [Timer]
+          OnBootSec=30s
+          OnUnitActiveSec=30s
+          AccuracySec=2s
+          [Install]
+          WantedBy=timers.target
+    - name: Activate task sampling
+      ansible.builtin.systemd_service:
+        name: bdz-service-metrics.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+    - name: Stage monitoring configuration on every potential owner
+      ansible.builtin.copy:
+        src: observability/
+        dest: /opt/containers-bdz/observability-ha/
+        mode: '0644'
+      tags: [monitoring_prepare]
+    - name: Create the private attachable overlay for collectors and the active stores
+      community.docker.docker_network:
+        name: bdz-monitoring-ha
+        driver: overlay
+        attachable: true
+        driver_options:
+          com.docker.network.driver.mtu: '1300'
+      run_once: true
+      tags: [monitoring_prepare]
+    - name: Install the unit supervised by the storage owner's target
+      ansible.builtin.copy:
+        src: observability/bdz-ha-monitoring.service
+        dest: /etc/systemd/system/bdz-ha-monitoring.service
+        mode: '0644'
+      tags: [monitoring_prepare]
+    - name: Validate Compose without touching running containers
+      ansible.builtin.command: docker compose -f /opt/containers-bdz/observability-ha/stateful.yml config --quiet
+      changed_when: false
+      tags: [monitoring_prepare]
+    - name: Check the HAProxy frontend configuration using the cached image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --rm
+          - --network=none
+          - -v
+          - /opt/containers-bdz/observability-ha/frontend.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+          - haproxy:3.2.26-alpine
+          - haproxy
+          - -c
+          - -f
+          - /usr/local/etc/haproxy/haproxy.cfg
+      changed_when: false
+      tags: [monitoring_prepare]
+    - name: Identify the mounted HA filesystem
+      ansible.builtin.command: mountpoint -q /srv/bdz-ha
+      register: monitoring_mount
+      changed_when: false
+      failed_when: monitoring_mount.rc not in [0, 1, 32]
+    - name: Verify that exactly one node owns the data before changing Swarm
+      ansible.builtin.assert:
+        that: groups.swarm_managers | map('extract', hostvars, 'monitoring_mount') | selectattr('rc', 'equalto', 0) | list | length == 1
+      run_once: true
+    - name: Confirm the storage promoter has started its application target
+      ansible.builtin.command: systemctl is-active --quiet bdz-ha-apps.target
+      changed_when: false
+      when: monitoring_mount.rc == 0
+    - name: Require the migrated Grafana database and bootstrap secret
+      ansible.builtin.shell: test -s /srv/bdz-ha/monitoring/grafana/grafana.db && test -s /srv/bdz-ha/monitoring/grafana_admin
+      changed_when: false
+      when: monitoring_mount.rc == 0
+    - name: Enable the active-only service on all potential owners
+      ansible.builtin.systemd_service:
+        name: bdz-ha-monitoring.service
+        daemon_reload: true
+        enabled: true
+    - name: Start monitoring on the elected owner
+      ansible.builtin.systemd_service:
+        name: bdz-ha-monitoring.service
+        state: started
+      when: monitoring_mount.rc == 0
+    - name: Route collectors through the frontend VIP even during overlay DNS recovery
+      run_once: true
+      block:
+        - community.docker.docker_swarm_service_info:
+            name: bdzmon_frontend
+          register: monitoring_frontend
+        - name: Allocate the frontend service VIP on initial deployment
+          community.docker.docker_stack:
+            name: bdzmon
+            compose: [/opt/containers-bdz/observability-ha/stack.yml]
+            state: present
+            resolve_image: never
+          when: not monitoring_frontend.exists
+        - community.docker.docker_network_info:
+            name: bdz-monitoring-ha
+          register: monitoring_network
+        - community.docker.docker_swarm_service_info:
+            name: bdzmon_frontend
+          register: monitoring_frontend
+        - ansible.builtin.set_fact:
+            monitoring_addresses: "{{ monitoring_frontend.service.Endpoint.VirtualIPs | selectattr('NetworkID', 'equalto', monitoring_network.network.Id) | map(attribute='Addr') | list }}"
+        - ansible.builtin.assert:
+            that: monitoring_addresses | length == 1
+        - ansible.builtin.copy:
+            dest: /opt/containers-bdz/observability-ha/collectors-vip.yml
+            mode: '0644'
+            content: |
+              version: '3.8'
+              services:
+                alloy:
+                  extra_hosts:
+                    - "prometheus:{{ monitoring_addresses[0].split('/')[0] }}"
+                    - "loki:{{ monitoring_addresses[0].split('/')[0] }}"
+        - name: Deploy collectors with private routes to metrics and logs
+          community.docker.docker_stack:
+            name: bdzmon
+            compose:
+              - /opt/containers-bdz/observability-ha/stack.yml
+              - /opt/containers-bdz/observability-ha/collectors-vip.yml
+            state: present
+            resolve_image: never
+            prune: true
+    - name: Confirm that each guest serves the shared Grafana database on port 3000
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        return_content: true
+        timeout: 4
+      register: monitoring_health
+      retries: 60
+      delay: 2
+      until: monitoring_health.status == 200 and monitoring_health.json.database | default('') == 'ok'

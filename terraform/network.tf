@@ -1,9 +1,11 @@
-resource "cloudru_evolution_vpc_vpc" "bdz" {
-  project_id  = local.project_id
-  name        = local.prefix
-  description = "MEPhI containers BDZ"
+data "cloudru_evolution_vpc_vpc_collection" "project" {
+  project_id = local.project_id
 
   lifecycle {
+    postcondition {
+      condition     = length([for vpc in self.vpcs : vpc.id if vpc.default]) == 1
+      error_message = "В проекте mephi должна быть одна основная VPC."
+    }
     precondition {
       condition = alltrue([
         for zone in keys(local.subnets) :
@@ -26,24 +28,27 @@ resource "cloudru_evolution_vpc_vpc" "bdz" {
   }
 }
 
+locals {
+  default_vpc_id = one([for vpc in data.cloudru_evolution_vpc_vpc_collection.project.vpcs : vpc.id if vpc.default])
+}
+
 resource "cloudru_evolution_compute_subnet" "zone" {
   for_each       = local.subnets
   project_id     = local.project_id
   name           = "${local.prefix}-${lower(replace(each.key, ".", "-"))}"
   zone           = { name = each.key }
-  vpc_id         = cloudru_evolution_vpc_vpc.bdz.id
+  vpc_id         = local.default_vpc_id
   subnet_address = each.value
   routed_network = true
   dns_servers    = { value = ["1.1.1.1"] }
-  # В mephi основная подсеть уже есть только в AZ-2. Фиксируем выбор,
-  # чтобы после создания своих основных подсетей не переключать их обратно.
-  default = contains(["ru.AZ-1", "ru.AZ-3"], each.key)
+  # В AZ-1 и AZ-2 используются существующие основные подсети проекта.
+  default = each.key == "ru.AZ-3"
 
   lifecycle {
     precondition {
-      condition = !contains(["ru.AZ-1", "ru.AZ-3"], each.key) || alltrue([
+      condition = each.key != "ru.AZ-3" || alltrue([
         for subnet in data.cloudru_evolution_compute_subnet_collection.existing.subnets :
-        subnet.vpc_id == cloudru_evolution_vpc_vpc.bdz.id && subnet.name == "${local.prefix}-${lower(replace(each.key, ".", "-"))}"
+        subnet.vpc_id == local.default_vpc_id && subnet.name == "${local.prefix}-${lower(replace(each.key, ".", "-"))}"
         if subnet.default && subnet.zone.name == each.key
       ])
       error_message = "В ${each.key} уже есть другая основная подсеть. Проверьте её перед изменением default: автоматически переключать её на подсеть БДЗ нельзя."

@@ -11,10 +11,10 @@ output "selected_catalog" {
 
 output "nodes" {
   value = {
-    for name, node in local.nodes : name => {
-      id         = cloudru_evolution_compute_vm.node[name].id
-      zone       = node.zone
-      private_ip = node.private_ip
+    for name, vm in cloudru_evolution_compute_vm.node : name => {
+      id         = vm.id
+      zone       = local.nodes[name].zone
+      private_ip = local.nodes[name].private_ip
       public_ip  = cloudru_evolution_compute_external_ip.node[name].ip_address
       ssh        = "ssh ${var.ssh_user}@${cloudru_evolution_compute_external_ip.node[name].ip_address}"
     }

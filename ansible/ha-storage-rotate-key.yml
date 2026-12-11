@@ -1,0 +1,58 @@
+---
+# Reauthentication applies to new connections. The established mesh stays up.
+- name: Rotate the mutual authentication key of a healthy three-node mesh
+  hosts: swarm_managers
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  vars:
+    current_key: "{{ playbook_dir }}/.cache/bdz-ha-peer-key"
+    pending_key: "{{ current_key }}.next"
+    storage_shared_secret: "{{ lookup('ansible.builtin.password', pending_key, length=32, chars=['ascii_letters','digits']) }}"
+  tasks:
+    - ansible.builtin.command: drbdsetup status --json bdz-ha
+      changed_when: false
+      register: storage_state
+    - ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | sort == ['manager-1','manager-2','manager-3']
+          - (storage_state.stdout | from_json)[0].devices[0]['disk-state'] == 'UpToDate'
+          - (storage_state.stdout | from_json)[0].devices[0].quorum
+          - (storage_state.stdout | from_json)[0].connections | selectattr('connection-state','equalto','Connected') | list | length == 2
+          - (storage_state.stdout | from_json)[0].connections | map(attribute='peer_devices') | flatten | selectattr('peer-disk-state','equalto','UpToDate') | list | length == 2
+    - ansible.builtin.slurp:
+        src: /etc/drbd.d/bdz-ha.res
+      register: storage_existing
+      no_log: true
+    - name: Require existing key or the pending key from this rotation
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.file', current_key) in (storage_existing.content | b64decode) or storage_shared_secret in (storage_existing.content | b64decode)
+      no_log: true
+    - ansible.builtin.template:
+        src: ha-storage/bdz-ha.res.j2
+        dest: /etc/drbd.d/bdz-ha.res
+        mode: '0600'
+      no_log: true
+    - name: Apply the new key without disconnecting established peers
+      ansible.builtin.command: drbdadm adjust bdz-ha
+      no_log: true
+    - name: Compare both in-kernel peer keys to the local protected configuration
+      ansible.builtin.shell: |
+        python3 - <<'PY'
+        import pathlib, re, subprocess
+        expr = r'^\s*shared-secret\s+"([^"]+)";'
+        config = pathlib.Path('/etc/drbd.d/bdz-ha.res')
+        assert config.stat().st_mode & 0o777 == 0o600
+        local, = re.findall(expr, config.read_text(), re.M)
+        runtime = subprocess.check_output(['drbdsetup','show','bdz-ha'],text=True)
+        assert re.findall(expr,runtime,re.M) == [local,local]
+        PY
+      changed_when: false
+      no_log: true
+    - name: Commit the verified key on the controller
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", -c, "import os,sys; assert os.stat(sys.argv[1]).st_mode & 0o777 == 0o600; os.replace(sys.argv[1],sys.argv[2])", "{{ pending_key }}", "{{ current_key }}"]
+      run_once: true
+      delegate_to: localhost
+      become: false

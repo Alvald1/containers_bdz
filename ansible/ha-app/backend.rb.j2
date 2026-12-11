@@ -1,0 +1,21 @@
+roles {{ "['gitaly_role']" if valkey_legacy_retired | default(false) else "['gitaly_role', 'redis_master_role']" }}
+external_url '{{ gitlab_external_url }}'
+letsencrypt['enable'] = false
+prometheus_monitoring['enable'] = false
+gitlab_kas['enable'] = false
+gitlab_rails['auto_migrate'] = false
+gitlab_rails['internal_api_url'] = 'http://{{ ansible_host }}:{{ gitlab_http_port }}'
+{% if valkey_legacy_retired | default(false) %}
+redis['enable'] = false
+{% else %}
+redis['bind'] = '0.0.0.0'
+redis['port'] = 6379
+redis['password'] = File.read('/run/secrets/redis_auth').strip
+redis['extra_config_command'] = 'cat /etc/bdz-redis-persistence.conf'
+{% endif %}
+gitaly['configuration'] = {
+  listen_addr: '0.0.0.0:8075',
+  auth: { token: File.read('/run/secrets/gitaly_auth').strip },
+  git: { config: [{ key: 'core.fsync', value: 'all' }, { key: 'core.fsyncMethod', value: 'fsync' }] },
+  storage: [{ name: 'default', path: '/var/opt/gitlab/git-data/repositories' }]
+}

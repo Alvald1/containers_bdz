@@ -1,0 +1,11 @@
+---
+- name: Prepare the PostgreSQL entrypoint for the dedicated Praefect role
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    pg_base: "{{ lookup('file', playbook_dir + '/roles/gitlab/files/postgres/entrypoint.py') }}"
+    pg_anchor: '"host gitlabhq_production gitlab 172.30.30.0/24 scram-sha-256",'
+  tasks:
+    - ansible.builtin.import_tasks: gitaly-cluster/pg-source.yml

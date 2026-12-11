@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: BDZ
+    orgId: 1
+    type: file
+    options:
+      path: /etc/grafana/bdz-dashboards

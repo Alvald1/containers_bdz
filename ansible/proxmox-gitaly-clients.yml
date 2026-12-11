@@ -1,0 +1,28 @@
+---
+- import_playbook: proxmox-praefect-verify.yml
+- name: Add the tested Praefect virtual storage to the existing GitLab
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Require all six new tasks before changing the client configuration
+      ansible.builtin.shell: |
+        set -eu
+        test "$(docker service ls --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}' | awk '$1=="bdzrepo_praefect" {print $2}')" = '3/3'
+        for i in 1 2 3; do
+          test "$(docker service ls --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}' | awk -v n="bdzrepo_gitaly-$i" '$1==n {print $2}')" = '1/1'
+        done
+      changed_when: false
+      register: repo_converged
+      until: repo_converged.rc == 0
+      retries: 48
+      delay: 5
+      run_once: true
+    - ansible.builtin.command: test -f /etc/bdz-gitaly-cluster/pg-enabled
+      changed_when: false
+    - ansible.builtin.copy:
+        dest: /etc/bdz-gitaly-cluster/clients-enabled
+        content: "Register ha-repositories in addition to default.\n"
+        mode: '0600'
+- import_playbook: ha-app-rollout.yml

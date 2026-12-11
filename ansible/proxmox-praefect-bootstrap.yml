@@ -1,0 +1,14 @@
+---
+- name: Provision the Praefect metadata database and verify the database owner
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.copy:
+        src: gitaly-cluster/db-init.sh
+        dest: /etc/bdz-gitaly-cluster/db-init.sh
+        mode: '0700'
+    - ansible.builtin.script: gitaly-cluster/db-job.sh
+      register: bootstrapped
+    - ansible.builtin.debug:
+        msg: "{{ bootstrapped.stdout | trim }}"

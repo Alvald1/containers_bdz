@@ -1,0 +1,34 @@
+resource bdz-ha {
+    options {
+        auto-promote no;
+        quorum majority;
+        quorum-minimum-redundancy 2;
+        on-no-quorum io-error;
+        on-no-data-accessible io-error;
+    }
+    net {
+        protocol C;
+        # Compare replicas during resynchronization before transferring a block.
+        csums-alg sha256;
+        # Transport timers use tenths of a second except ping-int / connect-int.
+        # The default 0.5s PingAck deadline dropped healthy peers under load.
+        ping-timeout 50;
+        timeout 100;
+        ping-int 12;
+        connect-int 12;
+        cram-hmac-alg sha256;
+        shared-secret "{{ storage_shared_secret }}";
+    }
+    device minor 42;
+    meta-disk internal;
+{% for manager in groups['swarm_managers'] | sort %}
+    on containers-bdz-{{ manager }} {
+        node-id {{ loop.index0 }};
+        address {{ hostvars[manager].ansible_host }}:7790;
+        disk /dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_BDZHA{{ 170 + loop.index }};
+    }
+{% endfor %}
+    connection-mesh {
+        hosts containers-bdz-manager-1 containers-bdz-manager-2 containers-bdz-manager-3;
+    }
+}

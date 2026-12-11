@@ -1,0 +1,41 @@
+version: '3.8'
+services:
+  frontend:
+    image: haproxy:3.2.26-alpine
+    configs:
+      - source: frontend
+        target: /usr/local/etc/haproxy/haproxy.cfg
+    ports:
+      - {target: 3000, published: 3000, protocol: tcp, mode: host}
+    networks:
+      default:
+        aliases: [prometheus, loki]
+    deploy:
+      mode: global
+      resources: {limits: {memory: 64M}}
+  alloy:
+    image: grafana/alloy:v1.12.2
+    command: [run, --storage.path=/data, /etc/alloy/bdz.alloy]
+    environment:
+      BDZ_NODE: "{{.Node.Hostname}}"
+    configs:
+      - source: alloy
+        target: /etc/alloy/bdz.alloy
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/lib/bdz-metrics:/textfiles:ro
+      - alloy:/data
+    deploy:
+      mode: global
+      resources: {limits: {memory: 256M}}
+networks:
+  default:
+    external: true
+    name: bdz-monitoring-ha
+configs:
+  frontend: {file: ./frontend.cfg}
+  alloy: {file: ./config.alloy}
+volumes:
+  alloy: {}

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+name=bdz-ingress-bgp
+while :; do
+    running=$(docker ps --filter "name=^/$name$" --format '{{ "{{" }}.Names{{ "}}" }}')
+    if curl --silent --fail --max-time 2 http://127.0.0.1:19891/ready >/dev/null; then
+        if [ "$running" != "$name" ]; then
+            docker run --detach --rm --name "$name" --pull=never --network host --read-only \
+                --memory 72m --tmpfs /tmp --tmpfs /run/frr --cap-drop ALL --cap-add NET_BIND_SERVICE \
+                --security-opt no-new-privileges --entrypoint /usr/lib/frr/bgpd \
+                -v /etc/bdz-ha-edge/frr.conf:/etc/frr/frr.conf:ro {{ edge_frr_image }} \
+                -S -Z -l {{ ansible_host }} -P 0 -f /etc/frr/frr.conf -i /tmp/bgpd.pid --log stdout
+        fi
+    elif [ "$running" = "$name" ]; then
+        docker stop --time 2 "$name"
+    fi
+    sleep 2
+done

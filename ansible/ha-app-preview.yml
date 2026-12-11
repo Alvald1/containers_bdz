@@ -1,0 +1,39 @@
+---
+- name: Validate the HA stack on the first guest, without replacing the running stack
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  vars:
+    gitlab_ha: true
+    gitlab_postgres_build_tag: validation
+    gitlab_config: {config_name: gitlab_preview}
+    gitlab_nginx_config: {config_name: nginx_preview}
+    gitlab_haproxy_config: {config_name: haproxy_preview}
+  tasks:
+    - ansible.builtin.tempfile:
+        state: directory
+      register: temporary
+    - block:
+        - ansible.builtin.template:
+            src: "roles/gitlab/templates/{{ item }}"
+            dest: "{{ temporary.path }}/{{ item | replace('.j2', '') }}"
+            mode: '0644'
+          loop: [stack.yml.j2, gitlab.rb.j2, haproxy.cfg.j2, nginx.conf.j2]
+        - ansible.builtin.command: "docker stack config --compose-file {{ temporary.path }}/stack.yml"
+          changed_when: false
+        - ansible.builtin.command: >
+            docker run --rm --network none --entrypoint /opt/gitlab/embedded/bin/ruby
+            -v {{ temporary.path }}:/check:ro {{ gitlab_image }} -c /check/gitlab.rb
+          changed_when: false
+        - ansible.builtin.command: >
+            docker run --rm --network none -v {{ temporary.path }}/haproxy.cfg:/check.cfg:ro {{ haproxy_image }}
+            haproxy -c -f /check.cfg
+          changed_when: false
+        - ansible.builtin.command: >
+            docker run --rm --network none -v {{ temporary.path }}/nginx.conf:/etc/nginx/conf.d/default.conf:ro {{ nginx_image }}
+            nginx -t
+          changed_when: false
+      always:
+        - ansible.builtin.file:
+            path: "{{ temporary.path }}"
+            state: absent

@@ -1,0 +1,78 @@
+---
+- import_playbook: ha-storage-packages.yml
+
+- name: Configure exclusive filesystem ownership with DRBD Reactor
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.import_tasks: ha-storage/configure.yml
+
+    - name: Require the initialised backing disk before starting the controller
+      ansible.builtin.command:
+        argv:
+          - blkid
+          - -p
+          - -s
+          - TYPE
+          - -o
+          - value
+          - "/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_BDZHA{{ 170 + inventory_hostname.split('-')[-1] | int }}"
+      register: storage_signature
+      changed_when: false
+      failed_when: storage_signature.rc != 0 or storage_signature.stdout != 'drbd'
+
+    - name: Check whether the in-kernel resource matches the stored configuration
+      ansible.builtin.command: drbdadm --dry-run adjust bdz-ha
+      changed_when: false
+      register: storage_adjust_plan
+      no_log: true
+
+    - name: Apply validated updates to an initialised resource
+      ansible.builtin.command: drbdadm adjust bdz-ha
+      no_log: true
+      when: storage_adjust_plan.stdout | trim | length > 0
+
+    - name: Protect the underlying mount point against writes on a standby
+      ansible.builtin.shell: |
+        set -eu
+        if mountpoint -q /srv/bdz-ha; then
+          test "$(findmnt -rn -o MAJ:MIN -M /srv/bdz-ha)" = "$(lsblk -dnro MAJ:MIN /dev/drbd42)"
+          exit 0
+        fi
+        test ! -L /srv/bdz-ha
+        mkdir -p /srv/bdz-ha
+        test -z "$(ls -A /srv/bdz-ha)"
+        if ! lsattr -d /srv/bdz-ha | cut -d' ' -f1 | grep -q i; then
+          chattr +i /srv/bdz-ha
+          echo protected
+        fi
+      register: storage_guard
+      changed_when: "'protected' in storage_guard.stdout"
+
+    - name: Provide the exclusive mount and application target
+      ansible.builtin.copy:
+        src: "ha-storage/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: '0644'
+      loop:
+        - 'srv-bdz\x2dha.mount'
+        - bdz-ha-apps.target
+      register: storage_units
+
+    - ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: storage_units.changed
+
+    - name: Install Reactor configuration
+      ansible.builtin.copy:
+        src: ha-storage/bdz-ha.toml
+        dest: /etc/drbd-reactor.d/bdz-ha.toml
+        mode: '0644'
+      register: storage_promoter
+
+    - name: Run the promoter at boot and apply its configuration
+      ansible.builtin.systemd_service:
+        name: drbd-reactor.service
+        enabled: true
+        state: "{{ 'reloaded' if storage_promoter.changed else 'started' }}"

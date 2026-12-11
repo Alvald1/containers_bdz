@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ip={{ ansible_host }}
+interface=$(ip -o -4 addr show | awk -v address="$ip" '{split($4, a, "/"); if (a[1] == address) print $2}')
+test -n "$interface"
+chain=BDZ-GITLAB-PRIVATE
+rule() {
+    iptables -w 10 -t raw "$@"
+}
+rule -L "$chain" >/dev/null 2>&1 || rule -N "$chain"
+{% for node in groups['swarm_managers'] %}
+rule -C "$chain" -s {{ hostvars[node].ansible_host }} -j RETURN 2>/dev/null || rule -I "$chain" -s {{ hostvars[node].ansible_host }} -j RETURN
+{% endfor %}
+rule -C "$chain" -j DROP 2>/dev/null || rule -A "$chain" -j DROP
+hook=(-i "$interface" -d "$ip" -p tcp -m multiport --dports 2049,6379,8075 -j "$chain")
+rule -C PREROUTING "${hook[@]}" 2>/dev/null || rule -I PREROUTING "${hook[@]}"
+valkey_hook=(-i "$interface" -d "$ip" -p tcp -m multiport --dports 6380,26379 -j "$chain")
+rule -C PREROUTING "${valkey_hook[@]}" 2>/dev/null || rule -I PREROUTING "${valkey_hook[@]}"

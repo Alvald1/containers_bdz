@@ -1,0 +1,60 @@
+---
+- import_playbook: ha-app-packages.yml
+- name: Stage HA GitLab without changing the existing service
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  tasks:
+    - ansible.builtin.stat:
+        path: /etc/bdz-ha-valkey/legacy-retired
+      register: legacy_retired
+    - ansible.builtin.set_fact:
+        valkey_legacy_retired: "{{ legacy_retired.stat.exists }}"
+    - ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /etc/bdz-ha-app
+        - /var/log/bdz-gitlab-backend
+    - ansible.builtin.template:
+        src: ha-app/{{ item.src }}
+        dest: "{{ item.dest }}"
+        mode: '0644'
+      loop:
+        - {src: filter.sh.j2, dest: /etc/bdz-ha-app/filter.sh}
+        - {src: backend.rb.j2, dest: /etc/bdz-ha-app/backend.rb}
+        - {src: backend.service.j2, dest: /etc/systemd/system/bdz-gitlab-backend.service}
+        - {src: files.conf.j2, dest: /etc/bdz-ha-app/files.conf}
+        - {src: files-proxy.service.j2, dest: /etc/systemd/system/bdz-gitlab-file-proxy.service}
+    - ansible.builtin.copy:
+        src: ha-app/{{ item.src }}
+        dest: "{{ item.dest }}"
+        mode: '0644'
+      loop:
+        - {src: redis-persistence.conf, dest: /etc/bdz-ha-app/redis-persistence.conf}
+        - {src: filter.service, dest: /etc/systemd/system/bdz-gitlab-filter.service}
+        - {src: files.service, dest: /etc/systemd/system/bdz-gitlab-files.service}
+    - name: Restrict the backend ports on the private guest interface
+      ansible.builtin.systemd_service:
+        name: bdz-gitlab-filter
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: Register active-owner units without starting them
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        daemon_reload: true
+      loop: [bdz-gitlab-backend, bdz-gitlab-files]
+    - name: Configure connection checks for the active NFS server
+      ansible.builtin.template:
+        src: ha-app/files-proxy.cfg.j2
+        dest: /etc/bdz-ha-app/files-proxy.cfg
+        mode: '0644'
+      register: file_proxy_config
+    - name: Start the loopback file proxy on every guest
+      ansible.builtin.systemd_service:
+        name: bdz-gitlab-file-proxy
+        enabled: true
+        state: "{{ 'restarted' if file_proxy_config.changed else 'started' }}"

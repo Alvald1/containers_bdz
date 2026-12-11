@@ -1,0 +1,14 @@
+bind {{ ansible_host }} 127.0.0.1
+port 6380
+protected-mode yes
+daemonize no
+dir /state
+appendonly yes
+appendfsync always
+no-appendfsync-on-rewrite no
+replica-announce-ip {{ ansible_host }}
+replica-announce-port 6380
+replica-priority {{ 90 + 5 * (inventory_hostname[-1] | int) }}
+min-replicas-to-write 1
+min-replicas-max-lag 10
+replicaof {{ valkey_seed_host }} {{ valkey_seed_port }}

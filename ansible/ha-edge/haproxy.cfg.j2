@@ -1,0 +1,50 @@
+global
+  maxconn 1024
+  nbthread 2
+
+defaults
+  mode http
+  timeout connect 3s
+  timeout client 10m
+  timeout server 10m
+  timeout tunnel 1h
+  timeout check 6s
+  default-server inter 5s fall 2 rise 1
+
+frontend gitlab_entry
+  bind {{ edge_vip }}:18080
+  tcp-request connection reject unless { src 10.61.10.254 10.61.20.254 10.61.30.254 }
+  default_backend gitlab
+
+frontend grafana_entry
+  bind {{ edge_vip }}:13000
+  tcp-request connection reject unless { src 10.61.10.254 10.61.20.254 10.61.30.254 }
+  default_backend grafana
+
+frontend routing_health
+  bind 127.0.0.1:19891
+  http-request return status 200 if { path /ready } { nbsrv(gitlab) gt 0 }
+  http-request return status 200 if { path /ready } { nbsrv(grafana) gt 0 }
+  http-request return status 503
+
+backend gitlab
+  balance roundrobin
+  option httpchk
+  retries 2
+  option redispatch 1
+  retry-on conn-failure empty-response 502 503 504
+  http-request disable-l7-retry unless { method GET HEAD }
+  http-check send meth GET uri /-/readiness ver HTTP/1.1 hdr Host gitlab.teleport.gribovka.ru
+  http-check expect status 200
+{% for node in groups.swarm_managers %}
+  server {{ node }} {{ hostvars[node].ansible_host }}:8080 check
+{% endfor %}
+
+backend grafana
+  balance roundrobin
+  option httpchk
+  http-check send meth GET uri /api/health ver HTTP/1.1 hdr Host grafana.teleport.gribovka.ru
+  http-check expect status 200
+{% for node in groups.swarm_managers %}
+  server {{ node }} {{ hostvars[node].ansible_host }}:3000 check
+{% endfor %}

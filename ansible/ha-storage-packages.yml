@@ -1,0 +1,75 @@
+---
+- name: Install the signed DRBD 9 kernel module, utilities and Reactor
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    ansible_ssh_args: >-
+      -o ControlMaster=auto -o ControlPersist=15s -o IdentitiesOnly=yes
+      -o ControlPath=~/.ansible/cp/bdz-drbd-%C -o ExitOnForwardFailure=yes
+      -R 127.0.0.1:18784:mirror.yandex.ru:80
+      -R 127.0.0.1:18785:ppa.launchpadcontent.net:80
+  tasks:
+    - name: Identify the running kernel
+      ansible.builtin.command: uname -r
+      register: storage_kernel
+      changed_when: false
+
+    - name: Check installed module and utilities
+      ansible.builtin.shell: |
+        modinfo -F version drbd | grep -q '^9\.' &&
+        command -v drbd-reactor && command -v drbdadm
+      register: storage_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Install packages from signed indexes over loopback SSH forwards
+      when: storage_installed.rc != 0
+      block:
+        - ansible.builtin.tempfile:
+            state: directory
+          register: storage_apt
+        - ansible.builtin.copy:
+            src: ha-storage/linbit.asc
+            dest: /usr/share/keyrings/bdz-linbit-ppa.asc
+            mode: '0644'
+        - ansible.builtin.copy:
+            dest: "{{ storage_apt.path }}/sources.list"
+            mode: '0644'
+            content: |
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-updates main universe
+              deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://mirror.yandex.ru/ubuntu noble-security main universe
+              deb [signed-by=/usr/share/keyrings/bdz-linbit-ppa.asc] http://ppa.launchpadcontent.net/linbit/linbit-drbd9-stack/ubuntu noble main
+        - name: Build module for the running kernel
+          ansible.builtin.command: >-
+            apt-get -o Dir::Etc::sourcelist={{ storage_apt.path }}/sources.list -o Dir::Etc::sourceparts=-
+            -o Acquire::http::Proxy::mirror.yandex.ru=http://127.0.0.1:18784
+            -o Acquire::http::Proxy::ppa.launchpadcontent.net=http://127.0.0.1:18785
+            -o Acquire::Languages=none -o APT::Get::List-Cleanup=false -o DPkg::Lock::Timeout=180 {{ item }}
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+            NEEDRESTART_MODE: l
+          loop:
+            - '--error-on=any update'
+            - '--no-install-recommends -y install coccinelle linux-headers-{{ storage_kernel.stdout }} drbd-dkms drbd-utils drbd-reactor'
+      always:
+        - ansible.builtin.file:
+            path: "{{ storage_apt.path }}"
+            state: absent
+          when: storage_apt.path is defined
+
+    - name: Load the replicated block driver before Reactor on each boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/bdz-ha.conf
+        content: "drbd\n"
+        mode: '0644'
+
+    - name: Load DRBD and require kernel driver 9
+      ansible.builtin.shell: |
+        set -eu
+        modprobe drbd
+        grep '^9\.' /sys/module/drbd/version
+        drbdadm --version
+      changed_when: false

@@ -1,0 +1,37 @@
+---
+- name: Verify the three independent GitLab web processes and their ingress paths
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require completed service convergence
+      ansible.builtin.shell: |
+        set -eu
+        for service in bdz_gitlab bdz_nginx; do
+          replicas=$(docker service ls --format '{% raw %}{{.Name}} {{.Replicas}}{% endraw %}' | awk -v svc="$service" '$1 == svc {print $2}')
+          test "$replicas" = 3/3
+          state=$(docker service inspect --format '{% raw %}{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}{% endraw %}' "$service")
+          test "$state" != updating
+          test "$state" != paused
+        done
+        for task in $(docker service ps -q --filter desired-state=running bdz_gitlab); do
+          docker inspect --format '{% raw %}{{json .Spec.ContainerSpec.Healthcheck.Test}}{% endraw %}' "$task" | grep -q '/-/readiness?all=1'
+        done
+      changed_when: false
+      register: convergence
+      until: convergence.rc == 0
+      retries: 120
+      delay: 5
+      run_once: true
+    - name: Check every directly discovered backend and fifteen local samples
+      ansible.builtin.script: ../scripts/ha-app-check-web.sh
+      register: gitlab_node_samples
+      changed_when: false
+    - name: Save per-node evidence on the controller
+      ansible.builtin.copy:
+        dest: "{{ inventory_dir }}/.cache/ha-app-acceptance-{{ inventory_hostname }}.log"
+        content: "{{ gitlab_node_samples.stdout }}"
+        mode: '0600'
+      become: false
+      delegate_to: localhost

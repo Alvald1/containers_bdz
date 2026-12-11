@@ -1,0 +1,42 @@
+{
+  "gitlab": {
+    "reference": "docker.io/gitlab/gitlab-ce:19.4.2-ce.0@sha256:6e840b777526e383e54747cde3dd9146c31424fe85a0c8771af406c84ce0c478",
+    "config": "sha256:0be3fd698d4e2afb23fa7d583caae2fe369876de3fbbc320ec13e4f792e3d26c"
+  },
+  "postgres": {
+    "reference": "containers-bdz-7c2b32ba.cr.cloud.ru/postgres:71cf77d211f3@sha256:8d15b0f69470c7f1a2cc526f74e1f95310cdc0da34a8ccd1ea2e60b780f806dd",
+    "config": "sha256:90f63f009c9216cf406a62d8bfde0c5fa67fa30b803519ca5b8ec13e70f87868"
+  },
+  "etcd": {
+    "reference": "quay.io/coreos/etcd:v3.6.15@sha256:5e9e34b35846dd896dc831dc6727992ca48dd61cf6eb5d9e8101a8b14c693685",
+    "config": "sha256:a1aac660a585a27fc102b228524abf4810579ab102b9786d2be28ed2b04e7823"
+  },
+  "haproxy": {
+    "reference": "docker.io/library/haproxy:3.2.26-alpine@sha256:5378234d19457d645ed6d5a0ac994ef196614f9a2cabda8f6ccd6ac8815f9098",
+    "config": "sha256:d392bc106c144248cfed41f18f14ff3668dc5d49b2d27da370375d7ed6be985d"
+  },
+  "nginx": {
+    "reference": "docker.io/library/nginx:1.30.6-alpine@sha256:bb8f722b4be005fcd7827816a136ab779fd40185d85b5171be915cc7fc0575c7",
+    "config": "sha256:1390db6b01a8b0c865b157c7f036b0772534418b1701f598737de546d208b6e4"
+  },
+  "hello": {
+    "reference": "docker.io/traefik/whoami:v1.12.0@sha256:80f8bb74f634d45d55967820a702c5fddf01cf92968bb29ed7a3573dd16b0e55",
+    "config": "sha256:cd370f99dbfb63a9541c3787c576352d0d22e78fa33ef9d831f97cbeee9667e9"
+  },
+  "prometheus": {
+    "reference": "docker.io/prom/prometheus:v3.10.0@sha256:82bb24e3e06c60145789c95653b187f9b73fe7012489a756a0c4fa490a7829f6",
+    "config": "sha256:5a2c7fe424271c897a2fec8c2626ab18e6a87e37b1c9429c832ddba65d050f68"
+  },
+  "grafana": {
+    "reference": "docker.io/grafana/grafana:12.3.2@sha256:5c1eb28c96c2a8a103384183fb2c32f9cb499904b310b9ba8cdd6bdae435509a",
+    "config": "sha256:aa786575ad9455f06cde03137668886e642e3a6a012326c2f0cc8ea249502873"
+  },
+  "loki": {
+    "reference": "docker.io/grafana/loki:3.6.3@sha256:cefa6c55dd1f21d6032cbf2d227f34b3a3892f39540f1d67a03a71f37a24c59a",
+    "config": "sha256:06c425ea32fada30ffe48e2bf9eed3666cce2ea088fd8c9de5ed4ed18b15de4f"
+  },
+  "alloy": {
+    "reference": "docker.io/grafana/alloy:v1.12.2@sha256:7d7b47a80040b4c024c063e060e30b3c84cde3c203f2269bbeaa05e3ad38c3d2",
+    "config": "sha256:3a3586352231fdfb224960e47ff69dcb6a84a95670ea4a234410fdfc539d56c5"
+  }
+}

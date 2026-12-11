@@ -1,0 +1,74 @@
+---
+- name: Retire the embedded Redis only when Valkey is serving with two live replicas
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        test "$(bdz-valkey -p 26379 SENTINEL get-master-addr-by-name bdz-gitlab | tail -1)" = 6380
+        bdz-valkey master INFO replication | tr -d '\r' | grep -qx 'connected_slaves:2'
+        test "$(bdz-valkey master PING)" = PONG
+      changed_when: false
+    - ansible.builtin.copy:
+        dest: /etc/bdz-ha-valkey/legacy-retired
+        content: "Valkey serves GitLab on private port 6380.\n"
+        mode: '0600'
+- import_playbook: ha-app-stage.yml
+- name: Apply the Gitaly-only backend on its current owner
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.command: mountpoint -q /srv/bdz-ha
+      register: storage_mount
+      failed_when: storage_mount.rc not in [0,1,32]
+      changed_when: false
+    - name: Check whether the active container still publishes the old database
+      ansible.builtin.shell: docker port bdz-gitlab-backend | grep '^6379/' || true
+      register: old_port
+      changed_when: false
+      when: storage_mount.rc == 0
+    - ansible.builtin.systemd_service:
+        name: bdz-gitlab-backend
+        daemon_reload: true
+        state: restarted
+      when: storage_mount.rc == 0 and old_port.stdout | length > 0
+    - name: Verify the surviving Gitaly and the absence of an embedded Redis service
+      ansible.builtin.shell: |
+        set -eu
+        docker exec bdz-gitlab-backend gitlab-ctl status gitaly
+        docker exec bdz-gitlab-backend test ! -e /opt/gitlab/service/redis
+      when: storage_mount.rc == 0
+      register: gitaly_ready
+      until: gitaly_ready.rc == 0
+      retries: 45
+      delay: 3
+      changed_when: false
+- name: Remove the retired port from Sentinel's remembered replica list one voter at a time
+  hosts: swarm_managers
+  serial: 1
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  tasks:
+    - ansible.builtin.shell: |
+        set -eu
+        bdz-valkey -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q '^OK 3 usable'
+        if bdz-valkey -p 26379 SENTINEL replicas bdz-gitlab | awk '$0=="port" {getline; print}' | grep -qx 6379; then
+          test "$(bdz-valkey -p 26379 SENTINEL reset bdz-gitlab)" = 1
+          echo refreshed
+        fi
+      register: sentinel_refresh
+      changed_when: "'refreshed' in sentinel_refresh.stdout"
+    - ansible.builtin.shell: |
+        set -eu
+        bdz-valkey -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q '^OK 3 usable'
+        test "$(bdz-valkey -p 26379 SENTINEL master bdz-gitlab | awk '$0=="num-slaves" {getline; print}')" = 2
+      register: rediscovered
+      until: rediscovered.rc == 0
+      retries: 20
+      delay: 2
+      changed_when: false

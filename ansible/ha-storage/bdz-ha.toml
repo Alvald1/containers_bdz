@@ -1,0 +1,7 @@
+[[promoter]]
+[promoter.resources.bdz-ha]
+start = ['srv-bdz\x2dha.mount', 'bdz-ha-apps.target']
+preferred-nodes = ["containers-bdz-manager-2", "containers-bdz-manager-3", "containers-bdz-manager-1"]
+preferred-nodes-policy = "start-only"
+on-quorum-loss = "shutdown"
+on-disk-detach = "fail-over"

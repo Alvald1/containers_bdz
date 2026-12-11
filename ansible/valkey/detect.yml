@@ -1,0 +1,7 @@
+---
+- name: Detect the application's persistent Valkey selection
+  ansible.builtin.stat:
+    path: /etc/bdz-ha-valkey/clients-enabled
+  register: valkey_client_marker
+- ansible.builtin.set_fact:
+    gitlab_valkey_enabled: "{{ valkey_client_marker.stat.exists }}"

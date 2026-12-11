@@ -1,0 +1,31 @@
+[Unit]
+Description=GitLab repository backend on the active replicated filesystem
+Requires=docker.service
+After=docker.service
+Requires=bdz-gitlab-filter.service
+After=bdz-gitlab-filter.service
+RequiresMountsFor=/srv/bdz-ha
+PartOf=bdz-ha-apps.target
+ConditionPathIsMountPoint=/srv/bdz-ha
+ConditionPathExists=/srv/bdz-ha/gitlab/.ready
+
+[Service]
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=150
+ExecStartPre=-/usr/bin/docker rm -f bdz-gitlab-backend
+ExecStart=/usr/bin/docker run --rm --name bdz-gitlab-backend --pull=never --label bdz.monitoring.service=bdz_gitlab_backend --memory=1300m --shm-size=128m \
+    --health-cmd "/opt/gitlab/bin/gitlab-ctl status gitaly{% if not valkey_legacy_retired | default(false) %} && /opt/gitlab/bin/gitlab-ctl status redis{% endif %}" --health-start-period=2m \
+    --publish {{ ansible_host }}:8075:8075{% if not valkey_legacy_retired | default(false) %} --publish {{ ansible_host }}:6379:6379{% endif %} \
+    --env "GITLAB_OMNIBUS_CONFIG=from_file('/etc/bdz-backend.rb')" \
+    --volume /etc/bdz-ha-app/backend.rb:/etc/bdz-backend.rb:ro \
+    --volume /etc/bdz-ha-app/redis-persistence.conf:/etc/bdz-redis-persistence.conf:ro \
+    --volume /srv/bdz-ha/gitlab/auth:/run/secrets:ro \
+    --volume /srv/bdz-ha/gitlab/backend-config:/etc/gitlab \
+    --volume /srv/bdz-ha/gitlab/backend-data:/var/opt/gitlab \
+    --volume /var/log/bdz-gitlab-backend:/var/log/gitlab \
+    {{ gitlab_image }}
+ExecStop=/usr/bin/docker stop --time 120 bdz-gitlab-backend
+
+[Install]
+WantedBy=bdz-ha-apps.target

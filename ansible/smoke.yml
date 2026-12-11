@@ -16,7 +16,7 @@
             placement:
               replicas_max_per_node: 1
             publish:
-              - published_port: 18080
+              - published_port: "{{ swarm_smoke_port | default(18080) }}"
                 target_port: 80
                 mode: ingress
             state: present
@@ -32,7 +32,7 @@
 
         - name: Check HTTP through the routing mesh on every manager
           ansible.builtin.uri:
-            url: http://127.0.0.1:18080/
+            url: "http://127.0.0.1:{{ swarm_smoke_port | default(18080) }}/"
             return_content: true
             use_proxy: false
           delegate_to: "{{ item }}"

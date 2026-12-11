@@ -1,0 +1,57 @@
+---
+- import_playbook: ha-app-stage.yml
+- import_playbook: ha-app-preview.yml
+
+- name: Copy quiesced data to the initial active owner
+  hosts: manager-1
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Check whether this data tree has already been seeded
+      ansible.builtin.stat:
+        path: /srv/bdz-ha/gitlab/.ready
+      register: gitlab_seed_marker
+    - name: Transfer the initial application dataset once
+      when: not gitlab_seed_marker.stat.exists
+      block:
+        - name: Require the checked off-node recovery copy
+          ansible.builtin.shell: |
+            set -eu
+            cd {{ gitlab_verified_backup | mandatory | quote }}
+            sha256sum -c SHA256SUMS
+          args:
+            executable: /bin/bash
+          delegate_to: manager-3
+          changed_when: false
+        - name: Verify the DRBD filesystem on the original data owner
+          ansible.builtin.command: mountpoint -q /srv/bdz-ha
+          changed_when: false
+        - name: Register the existing GitLab secrets and host keys
+          ansible.builtin.script: ../scripts/ha-app-identity.sh
+          no_log: true
+        - name: Stop the original application writers in the scheduled window
+          ansible.builtin.script: ../scripts/ha-app-quiesce.sh
+        - name: Copy and verify GitLab data and convert Redis persistence
+          ansible.builtin.script: ../scripts/ha-app-seed-owner.sh
+    - name: Start replicated file and repository services on their active owner
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: [bdz-gitlab-files, bdz-gitlab-backend]
+    - name: Wait for Gitaly and Redis after Omnibus reconfiguration
+      ansible.builtin.shell: |
+        set -eu
+        docker exec bdz-gitlab-backend gitlab-ctl status gitaly
+        if test -f /etc/bdz-ha-valkey/legacy-retired; then
+          test "$(/usr/local/sbin/bdz-valkey master PING)" = PONG
+          exit 0
+        fi
+        docker exec bdz-gitlab-backend sh -ec 'export REDISCLI_AUTH="$(cat /run/secrets/redis_auth)"; test "$(/opt/gitlab/embedded/bin/redis-cli -h 127.0.0.1 ping)" = PONG'
+      register: backend_health
+      changed_when: false
+      until: backend_health.rc == 0
+      retries: 90
+      delay: 2
+
+- import_playbook: ha-app-rollout.yml

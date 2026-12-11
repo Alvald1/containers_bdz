@@ -1,0 +1,51 @@
+name: bdz-monitoring
+services:
+  store-prometheus:
+    labels:
+      bdz.monitoring.service: bdzmon_prometheus
+    image: prom/prometheus:v3.10.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - /srv/bdz-ha/monitoring/prometheus:/prometheus
+    mem_limit: 512M
+  store-loki:
+    labels:
+      bdz.monitoring.service: bdzmon_loki
+    image: grafana/loki:3.6.3
+    command: [-config.file=/etc/loki/bdz.yml]
+    volumes:
+      - ./loki.yml:/etc/loki/bdz.yml:ro
+      - /srv/bdz-ha/monitoring/loki:/loki
+    mem_limit: 512M
+  grafana:
+    labels:
+      bdz.monitoring.service: bdzmon_grafana
+    image: grafana/grafana:12.3.2
+    environment:
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_URL: "sqlite3:///?_synchronous=FULL"
+      GF_SERVER_DOMAIN: grafana.teleport.gribovka.ru
+      GF_SERVER_ROOT_URL: https://grafana.teleport.gribovka.ru/
+      GF_SERVER_PROTOCOL: http
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./datasources.yml:/etc/grafana/provisioning/datasources/bdz.yml:ro
+      - ./dashboard-provider.yml:/etc/grafana/provisioning/dashboards/bdz.yml:ro
+      - ./swarm.json:/etc/grafana/bdz-dashboards/swarm.json:ro
+      - /srv/bdz-ha/monitoring/grafana:/var/lib/grafana
+      - /srv/bdz-ha/monitoring/grafana_admin:/run/secrets/grafana_admin:ro
+    mem_limit: 384M
+networks:
+  default:
+    external: true
+    name: bdz-monitoring-ha

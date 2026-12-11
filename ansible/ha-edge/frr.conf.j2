@@ -1,0 +1,14 @@
+frr defaults traditional
+hostname {{ inventory_hostname }}
+ip prefix-list CONTAINERS seq 10 permit {{ edge_vip }}/32
+ip prefix-list NOTHING seq 10 deny any
+router bgp {{ edge_as }}
+ bgp router-id {{ ansible_host }}
+ no bgp network import-check
+ neighbor {{ edge_leaf }} remote-as {{ 65100 + edge_zone | int }}
+ neighbor {{ edge_leaf }} timers 3 9
+ address-family ipv4 unicast
+  network {{ edge_vip }}/32
+  neighbor {{ edge_leaf }} prefix-list CONTAINERS out
+  neighbor {{ edge_leaf }} prefix-list NOTHING in
+ exit-address-family

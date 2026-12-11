@@ -1,0 +1,76 @@
+---
+- name: Serve the private application VIP from the three BDZ guests
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  serial: 1
+  vars:
+    edge_zone: "{{ inventory_hostname[-1] | int }}"
+    edge_as: "{{ 65400 + edge_zone | int }}"
+    edge_leaf: "{{ ansible_host.rsplit('.',1)[0] }}.254"
+    edge_vip: 10.61.100.15
+    edge_frr_image: quay.io/frrouting/frr:10.4.1
+    edge_frr_archive: "{{ lookup('env','HOME') }}/Documents/ChatGPT/bdz_basynya/ansible/vault/container-cache/8eb95c77c2f89b6b19df5430de80baf5abbd620d9b08ba19a6e13a169affdacb.tar"
+  tasks:
+    - name: Load the verified offline FRR image on each guest
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../scripts/load-proxmox-image.py", "{{ edge_frr_archive }}", "{{ ansible_ssh_common_args }}", "{{ ansible_user }}@{{ ansible_host }}"]
+      delegate_to: localhost
+      become: false
+      register: edge_image
+      changed_when: "'loaded' in edge_image.stdout"
+    - name: Confirm the pinned FRR configuration digest
+      ansible.builtin.script:
+        cmd: >-
+          "{{ lookup('env','HOME') }}/Documents/ChatGPT/bdz_basynya/ansible/files/services/image-id.py"
+          {{ edge_frr_image }} sha256:f8c6e1e9b0a442bb66bdd3d0cced76129a6dbff6cf510928969581c7b065ec12
+        executable: /usr/bin/python3
+      changed_when: false
+    - ansible.builtin.file:
+        path: /etc/bdz-ha-edge
+        state: directory
+        mode: '0755'
+    - ansible.builtin.template:
+        src: ha-edge/haproxy.cfg.j2
+        dest: /etc/bdz-ha-edge/haproxy.cfg
+        mode: '0644'
+        validate: "docker run --rm --pull=never --network none --user 0:0 -v %s:/candidate:ro {{ haproxy_image }} haproxy -c -f /candidate"
+      register: edge_proxy
+    - ansible.builtin.template:
+        src: ha-edge/frr.conf.j2
+        dest: /etc/bdz-ha-edge/frr.conf
+        mode: '0644'
+        validate: "docker run --rm --pull=never --network none --entrypoint /usr/lib/frr/bgpd -v %s:/candidate:ro {{ edge_frr_image }} -S -C -f /candidate"
+      register: edge_frr
+    - ansible.builtin.template:
+        src: ha-edge/advertise.sh.j2
+        dest: /etc/bdz-ha-edge/advertise.sh
+        mode: '0755'
+      register: edge_watch
+    - ansible.builtin.template:
+        src: ha-edge/ha-edge.service.j2
+        dest: /etc/systemd/system/bdz-ha-edge.service
+        mode: '0644'
+      register: edge_proxy_unit
+    - ansible.builtin.copy:
+        src: ha-edge/ha-edge-bgp.service
+        dest: /etc/systemd/system/bdz-ha-edge-bgp.service
+        mode: '0644'
+      register: edge_bgp_unit
+    - ansible.builtin.systemd_service:
+        name: bdz-ha-edge.service
+        daemon_reload: true
+        state: "{{ 'restarted' if edge_proxy.changed or edge_proxy_unit.changed else 'started' }}"
+        enabled: true
+    - ansible.builtin.systemd_service:
+        name: bdz-ha-edge-bgp.service
+        state: "{{ 'restarted' if edge_frr.changed or edge_watch.changed or edge_bgp_unit.changed else 'started' }}"
+        enabled: true
+    - ansible.builtin.uri:
+        url: http://127.0.0.1:19891/ready
+        use_proxy: false
+      register: edge_ready
+      retries: 15
+      delay: 2
+      until: edge_ready.status == 200

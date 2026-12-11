@@ -1,0 +1,18 @@
+[Unit]
+Description=GitLab shared files on the active replicated filesystem
+Requires=bdz-gitlab-filter.service
+After=bdz-gitlab-filter.service
+RequiresMountsFor=/srv/bdz-ha
+After=network-online.target
+PartOf=bdz-ha-apps.target
+ConditionPathIsMountPoint=/srv/bdz-ha
+ConditionPathExists=/srv/bdz-ha/gitlab/.ready
+
+[Service]
+RuntimeDirectory=ganesha
+ExecStart=/usr/bin/ganesha.nfsd -F -L SYSLOG -f /etc/bdz-ha-app/files.conf
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=bdz-ha-apps.target

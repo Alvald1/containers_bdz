@@ -1,0 +1,11 @@
+bind {{ ansible_host }} 127.0.0.1
+port 26379
+protected-mode yes
+daemonize no
+dir /state
+sentinel announce-ip {{ ansible_host }}
+sentinel announce-port 26379
+sentinel monitor bdz-gitlab {{ valkey_seed_host }} {{ valkey_seed_port }} 2
+sentinel down-after-milliseconds bdz-gitlab 12000
+sentinel failover-timeout bdz-gitlab 90000
+sentinel parallel-syncs bdz-gitlab 1

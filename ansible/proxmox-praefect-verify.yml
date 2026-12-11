@@ -1,0 +1,35 @@
+---
+- name: Validate Praefect connectivity and migrate its dedicated schema once
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Require each Praefect to connect as the dedicated database user
+      ansible.builtin.shell: |
+        set -eu
+        id=$(docker ps -q --filter label=com.docker.swarm.service.name=bdzrepo_praefect)
+        test -n "$id"
+        docker exec "$id" /opt/gitlab/embedded/bin/praefect -config /var/opt/gitlab/praefect/config.toml sql-ping
+      changed_when: false
+      register: praefect_db
+      until: praefect_db.rc == 0
+      retries: 48
+      delay: 5
+    - name: Apply outstanding metadata migrations from the deploy node
+      ansible.builtin.shell: |
+        set -eu
+        id=$(docker ps -q --filter label=com.docker.swarm.service.name=bdzrepo_praefect)
+        docker exec "$id" /opt/gitlab/embedded/bin/praefect -config /var/opt/gitlab/praefect/config.toml sql-migrate
+      run_once: true
+    - name: Check database, all backend nodes and service readiness
+      ansible.builtin.shell: |
+        set -eu
+        id=$(docker ps -q --filter label=com.docker.swarm.service.name=bdzrepo_praefect)
+        docker exec "$id" /opt/gitlab/embedded/bin/praefect -config /var/opt/gitlab/praefect/config.toml dial-nodes
+        docker exec "$id" /opt/gitlab/embedded/bin/praefect -config /var/opt/gitlab/praefect/config.toml check
+      changed_when: false
+      register: praefect_ready
+      until: praefect_ready.rc == 0
+      retries: 30
+      delay: 4

@@ -1,0 +1,4 @@
+[Unit]
+Description=BDZ application services on the primary DRBD replica
+Requires=srv-bdz\x2dha.mount
+After=srv-bdz\x2dha.mount

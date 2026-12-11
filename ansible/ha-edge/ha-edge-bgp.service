@@ -1,0 +1,12 @@
+[Unit]
+Description=Advertise the BDZ application VIP while HAProxy serves requests
+After=docker.service bdz-ha-edge.service
+Requires=docker.service
+Wants=bdz-ha-edge.service
+[Service]
+ExecStart=/etc/bdz-ha-edge/advertise.sh
+ExecStopPost=-/usr/bin/docker stop --time 2 bdz-ingress-bgp
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

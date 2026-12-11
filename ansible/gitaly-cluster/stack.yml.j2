@@ -1,0 +1,89 @@
+version: '3.8'
+services:
+{% for manager in groups.swarm_managers | sort %}
+  gitaly-{{ manager.split('-')[-1] }}:
+    image: {{ gitlab_image }}
+    labels:
+      bdz.gitaly.config: "{{ hostvars[manager].gitaly_cluster_versions.results[0].stat.checksum }}"
+    hostname: bdz-gitaly-{{ manager.split('-')[-1] }}
+    environment:
+      GITLAB_OMNIBUS_CONFIG: "from_file('/etc/bdz-gitaly.rb')"
+    volumes:
+      - /etc/bdz-gitaly-cluster/gitaly.rb:/etc/bdz-gitaly.rb:ro
+      - /srv/bdz/git-replicas/gitaly/config:/etc/gitlab
+      - /srv/bdz/git-replicas/gitaly/data:/var/opt/gitlab
+      - /srv/bdz/git-replicas/gitaly/log:/var/log/gitlab
+    secrets:
+      - {source: internal, target: praefect_internal_token, mode: 0400}
+      - {source: shell, target: gitlab_shell_secret, mode: 0400}
+    # ReplicateRepository must reach the source address passed by Rails.
+    networks: [repositories, backend]
+    extra_hosts:
+      - "postgres:{{ repo_source_vip }}"
+    healthcheck:
+      test: [CMD, /bin/bash, -ec, "gitlab-ctl status gitaly >/dev/null && exec 3<>/dev/tcp/127.0.0.1/8075"]
+      interval: 30s
+      timeout: 15s
+      start_period: 4m
+      retries: 5
+    deploy:
+      replicas: 1
+      placement:
+        constraints: [node.labels.bdz_node == {{ manager }}]
+      resources:
+        limits: {cpus: "0.75", memory: 700M}
+{% endfor %}
+{% if praefect_db_ready | default(false) | bool %}
+  praefect:
+    image: {{ gitlab_image }}
+    labels:
+      bdz.praefect.backends: "{{ repo_vips.stdout | hash('sha256') }}"
+      bdz.praefect.config: "{{ gitaly_cluster_versions.results[1].stat.checksum }}"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: "from_file('/etc/bdz-praefect.rb')"
+    volumes:
+      - /etc/bdz-gitaly-cluster/praefect.rb:/etc/bdz-praefect.rb:ro
+      - /srv/bdz/git-replicas/praefect/config:/etc/gitlab
+      - /srv/bdz/git-replicas/praefect/data:/var/opt/gitlab
+      - /srv/bdz/git-replicas/praefect/log:/var/log/gitlab
+    secrets:
+      - {source: internal, target: praefect_internal_token, mode: 0400}
+      - {source: external, target: praefect_external_token, mode: 0400}
+      - {source: database, target: praefect_db_password, mode: 0400}
+    networks: [repositories, backend]
+    extra_hosts:
+      - "postgres:{{ repo_source_vip }}"
+{% for addresses in repo_vips.stdout_lines %}
+      - "gitaly-{{ loop.index }}:{{ ((addresses | from_json | selectattr('NetworkID','equalto',repo_storage_network.stdout) | map(attribute='Addr') | first).split('/'))[0] }}"
+{% endfor %}
+    healthcheck:
+      test: [CMD, /bin/bash, -ec, "gitlab-ctl status praefect >/dev/null && exec 3<>/dev/tcp/127.0.0.1/2305"]
+      interval: 30s
+      timeout: 15s
+      start_period: 4m
+      retries: 5
+    deploy:
+      mode: global
+      update_config:
+        parallelism: {{ praefect_build_parallelism | default(1) | int }}
+        order: stop-first
+      placement:
+        constraints: [node.role == manager]
+      resources:
+        limits: {cpus: "0.5", memory: 512M}
+{% endif %}
+networks:
+  repositories:
+    driver: overlay
+    driver_opts:
+      com.docker.network.driver.mtu: '1300'
+  backend:
+    name: bdz_backend
+    external: true
+secrets:
+  internal: {external: true, name: bdzrepo_internal}
+  shell: {external: true, name: bdzrepo_shell}
+{% if praefect_db_ready | default(false) | bool %}
+  external: {external: true, name: bdzrepo_external}
+  database: {external: true, name: bdzrepo_database}
+{% endif %}

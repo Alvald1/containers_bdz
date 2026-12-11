@@ -1,0 +1,35 @@
+external_url '{{ gitlab_external_url }}'
+letsencrypt['enable'] = false
+gitaly['enable'] = false
+postgresql['enable'] = false
+redis['enable'] = false
+nginx['enable'] = false
+puma['enable'] = false
+sidekiq['enable'] = false
+gitlab_workhorse['enable'] = false
+prometheus_monitoring['enable'] = false
+gitlab_kas['enable'] = false
+gitlab_rails['auto_migrate'] = false
+
+# Run the schema migration once on the designated deploy node before serving traffic.
+praefect['enable'] = true
+praefect['auto_migrate'] = false
+# Swarm keeps each service VIP when replacing its task. Resolve again on reconfigure.
+require 'socket'
+internal_token = File.read('/run/secrets/praefect_internal_token').strip
+praefect['configuration'] = {
+  listen_addr: '0.0.0.0:2305',
+  auth: { token: File.read('/run/secrets/praefect_external_token').strip },
+  database: {
+    host: 'postgres', port: 5432, user: 'praefect', dbname: 'praefect_production',
+    password: File.read('/run/secrets/praefect_db_password').strip
+  },
+  virtual_storage: [{
+    name: 'ha-repositories', default_replication_factor: 3,
+    node: [
+{% for manager in groups['swarm_managers'] | sort %}
+      { storage: 'gitaly-{{ manager.split("-")[-1] }}', address: "tcp://#{IPSocket.getaddress('gitaly-{{ manager.split("-")[-1] }}')}:8075", token: internal_token },
+{% endfor %}
+    ]
+  }]
+}

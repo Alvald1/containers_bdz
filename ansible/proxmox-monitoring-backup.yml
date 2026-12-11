@@ -1,0 +1,20 @@
+---
+- name: Back up and test restore each original monitoring volume on its source guest
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    donor_services:
+      manager-2: [prometheus]
+      manager-3: [loki, grafana]
+  tasks:
+    - name: Require a unique absolute backup directory
+      ansible.builtin.assert:
+        that: monitoring_backup_dir is defined and monitoring_backup_dir is match('^/var/backups/bdz-monitoring/[A-Za-z0-9._-]+$')
+    - name: Copy files, replay the stores privately and compare historical reads
+      ansible.builtin.script:
+        cmd: >-
+          ../scripts/proxmox-monitoring-backup.py {{ item }} {{ monitoring_backup_dir }}
+        executable: /usr/bin/python3
+      loop: "{{ donor_services.get(inventory_hostname, []) }}"

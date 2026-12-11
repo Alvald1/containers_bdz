@@ -1,0 +1,29 @@
+NFS_CORE_PARAM {
+    Bind_addr = {{ ansible_host }};
+    Protocols = 4;
+    Enable_NLM = false;
+    Enable_RQUOTA = false;
+}
+NFSv4 {
+    Server_Scope = bdz-gitlab-files;
+    Server_Owner = bdz-gitlab-files;
+    RecoveryBackend = fs_ng;
+    RecoveryRoot = /srv/bdz-ha/gitlab/nfs-state;
+    Lease_Lifetime = 25;
+    Grace_Period = 30;
+}
+EXPORT {
+    Export_Id = 171;
+    Path = /srv/bdz-ha/gitlab/files;
+    Pseudo = /files;
+    Protocols = 4;
+    Transports = TCP;
+    SecType = sys;
+    Access_Type = None;
+    CLIENT {
+        Clients = {{ groups['swarm_managers'] | map('extract', hostvars, 'ansible_host') | join(', ') }};
+        Access_Type = RW;
+        Squash = No_Root_Squash;
+    }
+    FSAL { Name = VFS; }
+}

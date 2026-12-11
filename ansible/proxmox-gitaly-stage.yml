@@ -1,0 +1,106 @@
+---
+- name: Stage independent repository storage next to the existing GitLab
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | sort == ['manager-1', 'manager-2', 'manager-3']
+          - preloaded_images | default(false)
+    - ansible.builtin.file:
+        path: /etc/bdz-gitaly-cluster
+        state: directory
+        mode: '0755'
+    - name: Keep the new repository data on each guest's own disk
+      ansible.builtin.file:
+        path: "/srv/bdz/git-replicas/{{ item.0 }}/{{ item.1 }}"
+        state: directory
+        # The Omnibus service sets its own directory permissions after bootstrap.
+      loop: "{{ ['gitaly', 'praefect'] | product(['config','data','log']) | list }}"
+    - ansible.builtin.command: findmnt -rn -o SOURCE -T /srv/bdz/git-replicas/gitaly/data
+      register: gitaly_backing
+      changed_when: false
+    - ansible.builtin.assert:
+        that: gitaly_backing.stdout != '/dev/drbd42'
+    - ansible.builtin.template:
+        src: "gitaly-cluster/{{ item }}.rb.j2"
+        dest: "/etc/bdz-gitaly-cluster/{{ item }}.rb"
+        mode: '0644'
+      loop: [gitaly, praefect]
+    - name: Record rendered config versions for Swarm to reconcile bind mounts
+      ansible.builtin.stat:
+        path: "/etc/bdz-gitaly-cluster/{{ item }}.rb"
+        checksum_algorithm: sha256
+      loop: [gitaly, praefect]
+      register: gitaly_cluster_versions
+    - name: Register independent tokens and the real GitLab Shell identity
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for secret in internal external database; do
+          if ! docker secret inspect "bdzrepo_$secret" >/dev/null 2>&1; then
+            openssl rand -hex 32 | docker secret create "bdzrepo_$secret" - >/dev/null
+            echo created
+          fi
+        done
+        if ! docker secret inspect bdzrepo_shell >/dev/null 2>&1; then
+          web=$(docker ps -q --filter label=com.docker.swarm.service.name=bdz_gitlab --filter health=healthy)
+          test -n "$web"
+          file=/var/opt/gitlab/gitlab-rails/etc/gitlab_shell_secret
+          docker exec "$web" test -s "$file"
+          docker exec "$web" cat "$file" | docker secret create bdzrepo_shell - >/dev/null
+          echo created
+        fi
+      args: {executable: /bin/bash}
+      run_once: true
+      register: gitaly_secrets
+      changed_when: "'created' in gitaly_secrets.stdout"
+      no_log: true
+    - name: Discover the existing source Gitaly proxy on the shared backend network
+      run_once: true
+      block:
+        - ansible.builtin.command:
+            argv: [docker, network, inspect, bdz_backend, --format, "{% raw %}{{.Id}}{% endraw %}"]
+          register: repo_source_net
+          changed_when: false
+        - ansible.builtin.command:
+            argv: [docker, service, inspect, bdz_postgres, --format, "{% raw %}{{json .Endpoint.VirtualIPs}}{% endraw %}"]
+          register: repo_source_endpoints
+          changed_when: false
+        - ansible.builtin.set_fact:
+            repo_source_addresses: "{{ repo_source_endpoints.stdout | from_json | selectattr('NetworkID','equalto',repo_source_net.stdout) | map(attribute='Addr') | list }}"
+        - ansible.builtin.assert:
+            that: repo_source_addresses | length == 1
+        - ansible.builtin.set_fact:
+            repo_source_vip: "{{ repo_source_addresses[0].split('/')[0] }}"
+    - name: Identify the private repository network when configuring Praefect
+      when: praefect_db_ready | default(false) | bool
+      ansible.builtin.command:
+        argv: [docker, network, inspect, bdzrepo_repositories, --format, "{% raw %}{{.Id}}{% endraw %}"]
+      register: repo_storage_network
+      changed_when: false
+      run_once: true
+    - name: Track changes to storage service VIPs across redeployments
+      when: praefect_db_ready | default(false) | bool
+      ansible.builtin.command:
+        argv: [docker, service, inspect, --format, "{% raw %}{{json .Endpoint.VirtualIPs}}{% endraw %}", bdzrepo_gitaly-1, bdzrepo_gitaly-2, bdzrepo_gitaly-3]
+      register: repo_vips
+      changed_when: false
+      run_once: true
+    - ansible.builtin.template:
+        src: gitaly-cluster/stack.yml.j2
+        dest: /etc/bdz-gitaly-cluster/stack.yml
+        mode: '0644'
+      run_once: true
+    - ansible.builtin.command: docker stack config -c /etc/bdz-gitaly-cluster/stack.yml
+      run_once: true
+      changed_when: false
+    - name: Deploy only the separate repository stack
+      community.docker.docker_stack:
+        name: bdzrepo
+        compose: [/etc/bdz-gitaly-cluster/stack.yml]
+        state: present
+        resolve_image: never
+        prune: false
+      run_once: true

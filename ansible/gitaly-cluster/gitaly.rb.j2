@@ -1,0 +1,16 @@
+roles ['gitaly_role']
+external_url '{{ gitlab_external_url }}'
+letsencrypt['enable'] = false
+prometheus_monitoring['enable'] = false
+gitlab_kas['enable'] = false
+gitlab_rails['auto_migrate'] = false
+gitlab_rails['internal_api_url'] = 'http://{{ ansible_host }}:{{ gitlab_http_port }}'
+
+# Mount the GitLab Shell secret used by the existing Rails instances.
+gitaly['gitlab_secret'] = File.read('/run/secrets/gitlab_shell_secret').strip
+gitaly['configuration'] = {
+  listen_addr: '0.0.0.0:8075',
+  auth: { token: File.read('/run/secrets/praefect_internal_token').strip },
+  git: { config: [{ key: 'core.fsync', value: 'all' }, { key: 'core.fsyncMethod', value: 'fsync' }] },
+  storage: [{ name: 'gitaly-{{ inventory_hostname.split("-")[-1] }}', path: '/var/opt/gitlab/git-data/repositories' }]
+}

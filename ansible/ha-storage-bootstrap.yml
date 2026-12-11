@@ -1,0 +1,56 @@
+---
+# One-time bootstrap. Ordinary deployment cannot initialise storage.
+- import_playbook: ha-storage-packages.yml
+
+- name: Initialise three verified blank media for the first time
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  vars:
+    storage_serials:
+      manager-1: BDZHA171
+      manager-2: BDZHA172
+      manager-3: BDZHA173
+  tasks:
+    - ansible.builtin.assert:
+        that:
+          - storage_confirm_new_serials | default('') == 'BDZHA171,BDZHA172,BDZHA173'
+          - ansible_play_hosts_all | length == 3
+    - name: Require all three disks to be empty and belong to SCSI slot 1
+      ansible.builtin.script:
+        cmd: "../scripts/ha-storage-check-new-disk.sh {{ storage_serials[inventory_hostname] }}"
+      changed_when: false
+    - ansible.builtin.import_tasks: ha-storage/configure.yml
+    - name: Initialise DRBD metadata only on the newly verified media
+      ansible.builtin.command: drbdadm create-md bdz-ha
+    - ansible.builtin.command: drbdadm up bdz-ha
+    - name: Require all three disks connected in their initial Inconsistent state
+      ansible.builtin.command: drbdsetup status --json bdz-ha
+      register: storage_initial
+      retries: 20
+      delay: 2
+      until: >-
+        (storage_initial.stdout | from_json)[0].devices[0]['disk-state'] == 'Inconsistent' and
+        (storage_initial.stdout | from_json)[0].connections | length == 2 and
+        (storage_initial.stdout | from_json)[0].connections | selectattr('connection-state','equalto','Connected') | list | length == 2 and
+        (storage_initial.stdout | from_json)[0].connections | map(attribute='peer_devices') | flatten | selectattr('peer-disk-state','equalto','Inconsistent') | list | length == 2
+      changed_when: false
+    - name: Establish the initial identical dataset verified byte for byte
+      ansible.builtin.command: drbdadm new-current-uuid --clear-bitmap bdz-ha/0
+      when: inventory_hostname == 'manager-2'
+    - name: Require all three replicas UpToDate
+      ansible.builtin.command: drbdsetup status --json bdz-ha
+      register: storage_disk_state
+      retries: 15
+      delay: 2
+      until: >-
+        (storage_disk_state.stdout | from_json)[0].devices[0]['disk-state'] == 'UpToDate' and
+        (storage_disk_state.stdout | from_json)[0].connections | map(attribute='peer_devices') | flatten | selectattr('peer-disk-state','equalto','UpToDate') | list | length == 2
+      changed_when: false
+    - name: Create the filesystem on one primary
+      when: inventory_hostname == 'manager-2'
+      block:
+        - ansible.builtin.command: drbdadm primary bdz-ha
+        - ansible.builtin.command: mkfs.ext4 -L bdz-ha -m 1 -E nodiscard /dev/drbd42
+      always:
+        - ansible.builtin.command: drbdadm secondary bdz-ha

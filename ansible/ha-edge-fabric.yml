@@ -1,0 +1,25 @@
+---
+# Run with bdz_basynya/ansible/inventory.ini. Apply only additive BGP commands.
+- name: Route the containers VIP without restarting any existing BGP process
+  hosts: fabric
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  serial: 1
+  vars:
+    edge_delta: "{{ lookup('ansible.builtin.template', inventory_dir + '/roles/fabric_router/templates/containers-vip.conf.j2') }}"
+  tasks:
+    - ansible.builtin.copy:
+        dest: /run/bdz-containers-vip.frr
+        content: "{{ edge_delta }}"
+        mode: '0644'
+        validate: /usr/bin/vtysh -C -f %s
+    - name: Persist the accepted VIP alongside existing fabric configuration
+      ansible.builtin.blockinfile:
+        path: /etc/frr/frr.conf
+        marker: '! {mark} containers-bdz ingress'
+        block: "{{ edge_delta | trim }}"
+        validate: /usr/bin/vtysh -C -f %s
+    - name: Apply the validated additive delta with existing sessions running
+      ansible.builtin.command: vtysh -f /run/bdz-containers-vip.frr
+      changed_when: false

@@ -1,0 +1,19 @@
+---
+- name: Verify the operational Valkey cluster and Sentinel discovery
+  hosts: swarm_managers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - ansible.builtin.command: "systemctl is-active bdz-valkey@server bdz-valkey@sentinel"
+      changed_when: false
+    - ansible.builtin.command: "systemctl is-enabled bdz-valkey@server bdz-valkey@sentinel"
+      changed_when: false
+    - ansible.builtin.script: valkey/verify.py
+      args: {executable: /usr/bin/python3}
+      run_once: true
+      register: valkey_result
+      changed_when: false
+    - ansible.builtin.debug:
+        msg: "{{ valkey_result.stdout_lines }}"
+      run_once: true

@@ -5,6 +5,10 @@
   gather_facts: false
   any_errors_fatal: true
   tasks:
+    - name: Detect migrated application storage on Proxmox
+      ansible.builtin.import_tasks: ha-app-detect.yml
+      when: proxmox_jump is defined
+
     - name: Verify the three Swarm managers
       ansible.builtin.import_tasks: roles/swarm/tasks/verify.yml
 

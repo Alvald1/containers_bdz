@@ -1,0 +1,35 @@
+---
+all:
+  vars:
+    ansible_user: bdz
+    registry_endpoint: containers-bdz-7c2b32ba.cr.cloud.ru
+    preloaded_images: true
+    gitlab_memory_limit: 4G
+    gitlab_puma_workers: 0
+    swarm_overlay_mtu: 1300
+    swarm_smoke_port: 18082
+    ansible_pipelining: true
+    ansible_ssh_args: -o ControlMaster=auto -o ControlPersist=30s -o IdentitiesOnly=yes
+    ansible_ssh_common_args: >-
+      -F {{ (lookup('env', 'HOME') + '/Documents/ChatGPT/bdz_basynya/ansible/vault/workload-ssh.conf') | quote }}
+      -o {{ ('UserKnownHostsFile="' + inventory_dir + '/.cache/proxmox-known-hosts"') | quote }}
+      -o StrictHostKeyChecking=yes -J {{ proxmox_jump }}
+  children:
+    swarm_managers:
+      vars:
+        gitlab_url_override: https://gitlab.teleport.gribovka.ru
+        # Git over SSH uses the existing local tunnel on port 2222.
+        gitlab_ssh_host: 127.0.0.1
+      hosts:
+        manager-1:
+          ansible_host: 10.61.10.11
+          swarm_advertise_ip: 10.61.10.11
+          proxmox_jump: leaf01
+        manager-2:
+          ansible_host: 10.61.20.11
+          swarm_advertise_ip: 10.61.20.11
+          proxmox_jump: leaf02
+        manager-3:
+          ansible_host: 10.61.30.11
+          swarm_advertise_ip: 10.61.30.11
+          proxmox_jump: leaf03

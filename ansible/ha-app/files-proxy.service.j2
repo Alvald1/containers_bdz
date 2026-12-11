@@ -1,0 +1,14 @@
+[Unit]
+Description=Local NFSv4 connection to the active GitLab file server
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f bdz-gitlab-file-proxy
+ExecStart=/usr/bin/docker run --rm --name bdz-gitlab-file-proxy --pull=never --network host --memory=48m --volume /etc/bdz-ha-app/files-proxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro {{ haproxy_image }}
+ExecStop=/usr/bin/docker stop --time 3 bdz-gitlab-file-proxy
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

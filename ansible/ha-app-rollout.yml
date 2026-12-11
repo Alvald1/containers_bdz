@@ -1,0 +1,40 @@
+---
+- name: Deploy the application-side HA stack on the three existing Proxmox VMs
+  hosts: swarm_managers
+  become: true
+  any_errors_fatal: true
+  vars:
+    gitlab_ha: true
+  pre_tasks:
+    - ansible.builtin.import_tasks: valkey/detect.yml
+    - name: Require each node's file proxy to resolve the active shared storage
+      ansible.builtin.shell: |
+        set -eu
+        path=$(mktemp -d)
+        trap 'if mountpoint -q "$path"; then umount "$path"; fi; rmdir "$path"' EXIT
+        timeout 40s mount -t nfs -o ro,vers=4.1,proto=tcp,port=12049,soft,timeo=50,retrans=2 127.0.0.1:/files/uploads "$path"
+        stat "$path" >/dev/null
+      args:
+        executable: /bin/bash
+      register: nfs_endpoint
+      until: nfs_endpoint.rc == 0
+      retries: 5
+      delay: 2
+      changed_when: false
+    - name: Require the initial data transfer to have completed on exactly one mounted owner
+      ansible.builtin.shell: |
+        if mountpoint -q /srv/bdz-ha && test -f /srv/bdz-ha/gitlab/.ready; then echo owner; else echo standby; fi
+      changed_when: false
+      register: gitlab_storage_ready
+    - ansible.builtin.assert:
+        that:
+          - groups['swarm_managers'] | map('extract', hostvars, 'gitlab_storage_ready') | selectattr('stdout','equalto','owner') | list | length == 1
+        fail_msg: GitLab must have one active and seeded storage owner.
+      run_once: true
+    - name: Retain the completed data migration marker on every application guest
+      ansible.builtin.copy:
+        dest: /etc/bdz-ha-app/migrated
+        content: "Replicated GitLab application data\n"
+        mode: '0644'
+  roles:
+    - gitlab

@@ -1,0 +1,7 @@
+[Unit]
+Description=Replicated BDZ application data
+[Mount]
+What=/dev/drbd42
+Where=/srv/bdz-ha
+Type=ext4
+Options=noatime

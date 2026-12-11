@@ -297,3 +297,26 @@
   retries: 6
   delay: 5
   run_once: true
+
+- name: Verify the local HA web process and both shared backend services on each guest
+  when: gitlab_ha | default(false)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cid=$(docker ps -q --filter health=healthy --filter label=com.docker.swarm.service.name={{ stack_name }}_gitlab)
+    [[ -n "$cid" && "$cid" != *$'\n'* ]]
+    docker exec "$cid" gitlab-ctl status puma
+    docker exec "$cid" gitlab-ctl status sidekiq
+    docker exec "$cid" gitlab-ctl status gitlab-workhorse
+    docker exec "$cid" curl -fsS --max-time 10 -H 'Host: {{ gitlab_external_url | urlsplit("hostname") }}' 'http://127.0.0.1/-/readiness?all=1' >/dev/null
+    docker exec "$cid" bash -ec 'test -s /etc/gitlab/gitlab-secrets.json && test -s /etc/gitlab/ssh_host_ed25519_key && test ! -e /opt/gitlab/service/gitaly && test ! -e /opt/gitlab/service/redis'
+    for name in shared uploads builds; do
+      path=$(docker volume inspect --format '{% raw %}{{.Mountpoint}}{% endraw %}' "{{ stack_name }}_gitlab_$name")
+      test "$(findmnt -rn -o FSTYPE --target "$path")" = nfs4
+    done
+  args:
+    executable: /bin/bash
+  register: gitlab_local_readiness
+  changed_when: false
+  until: gitlab_local_readiness.rc == 0
+  retries: 48
+  delay: 5

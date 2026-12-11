@@ -1,0 +1,40 @@
+---
+- name: Require this inventory and all three nodes
+  ansible.builtin.assert:
+    that:
+      - groups['swarm_managers'] | sort == ['manager-1', 'manager-2', 'manager-3']
+      - ansible_play_hosts_all | length == 3
+      - ansible_hostname == 'containers-bdz-' + inventory_hostname
+
+- name: Check existing peer authentication before any configuration update
+  ansible.builtin.stat:
+    path: /etc/drbd.d/bdz-ha.res
+  register: storage_config
+
+- name: Read previously deployed credentials from this VM
+  ansible.builtin.slurp:
+    src: /etc/drbd.d/bdz-ha.res
+  register: storage_old_config
+  when: storage_config.stat.exists
+  no_log: true
+
+- name: Require existing peer key to match the controller key
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.file', playbook_dir + '/.cache/bdz-ha-peer-key') in (storage_old_config.content | b64decode)
+    fail_msg: Restore the existing peer key to the controller cache before applying.
+  when: storage_config.stat.exists
+  no_log: true
+
+- name: Render authenticated three-node mesh
+  ansible.builtin.template:
+    src: "{{ playbook_dir }}/ha-storage/bdz-ha.res.j2"
+    dest: /etc/drbd.d/bdz-ha.res
+    mode: '0600'
+  vars:
+    storage_shared_secret: "{{ lookup('ansible.builtin.password', playbook_dir + '/.cache/bdz-ha-peer-key', length=32, chars=['ascii_letters','digits']) }}"
+  no_log: true
+
+- name: Validate the DRBD configuration
+  ansible.builtin.command: drbdadm sh-dev bdz-ha
+  changed_when: false

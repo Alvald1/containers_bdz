@@ -1,0 +1,31 @@
+---
+- name: Switch GitLab to Sentinel discovery once every web guest can use the quorum
+  hosts: swarm_managers
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require each Sentinel and its elected master from the actual application network
+      ansible.builtin.shell: |
+        set -eu
+        web=$(docker ps -q --filter label=com.docker.swarm.service.name=bdz_gitlab)
+        docker exec "$web" sh -ec '
+          export REDISCLI_AUTH="$(cat /run/secrets/redis_auth)"
+          cli=/opt/gitlab/embedded/bin/valkey-cli
+          for host in "$@"; do
+            "$cli" -e --raw -h "$host" -p 26379 SENTINEL ckquorum bdz-gitlab | grep -q "^OK 3 usable"
+            endpoint=$("$cli" -e --raw -h "$host" -p 26379 SENTINEL get-master-addr-by-name bdz-gitlab)
+            set -- $endpoint
+            test "$("$cli" -e --raw -h "$1" -p "$2" ping)" = PONG
+          done
+        ' _ {{ groups.swarm_managers | map('extract', hostvars, 'ansible_host') | join(' ') }}
+      register: client_preflight
+      changed_when: false
+      until: client_preflight.rc == 0
+      retries: 12
+      delay: 3
+    - ansible.builtin.copy:
+        dest: /etc/bdz-ha-valkey/clients-enabled
+        content: "Discover the writable Valkey through Sentinel.\n"
+        mode: '0600'
+- import_playbook: ha-app-rollout.yml
