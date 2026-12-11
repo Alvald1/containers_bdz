@@ -2,10 +2,22 @@
 # Copy the saved administrator password to the local macOS clipboard.
 set +x
 set -euo pipefail
-case "${1:-}" in
+usage() { echo 'Usage: scripts/proxmox-copy-password.sh [grafana|gitlab|grafana-archive]' >&2; exit 2; }
+(( $# <= 1 )) || usage
+case "${1-grafana}" in
+  grafana)
+    for host in host-a host-b host-c; do
+      if password=$(tsh ssh --proxy=teleport.gribovka.ru "alvald1@$host" 'sudo -n cat /opt/bdz/observability/admin-password') &&
+        [[ -n "$password" && "$password" != *$'\n'* ]]; then
+        printf '%s' "$password" | pbcopy
+        exit 0
+      fi
+    done
+    echo 'Could not read the HA Grafana password through Teleport.' >&2
+    exit 1 ;;
   gitlab) selector='label=com.docker.swarm.service.name=bdz_gitlab'; secret=gitlab_root_password ;;
-  grafana) selector='name=^/bdz-monitoring-grafana-1$'; secret=grafana_admin ;;
-  *) echo 'Usage: bash scripts/proxmox-copy-password.sh gitlab|grafana' >&2; exit 2 ;;
+  grafana-archive) selector='name=^/bdz-monitoring-grafana-1$'; secret=grafana_admin ;;
+  *) usage ;;
 esac
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config="$(cd "$root/../bdz_basynya/ansible/vault" && pwd)/workload-ssh.conf"

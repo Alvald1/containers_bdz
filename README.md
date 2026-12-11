@@ -71,10 +71,12 @@ python3 scripts/check-rollout.py bash scripts/proxmox-deploy.sh --existing
 центра сертификации BDZ Teleport Proxy Root CA. В рабочей копии
 `bdz_basynya` он лежит в `ansible/vault/teleport-proxy-tls/ca.pem`.
 
-Публичная Grafana использует учётную запись HA Grafana басыни.
-На Mac команда `bash scripts/proxmox-copy-password.sh gitlab` копирует первоначальный пароль GitLab.
-История отдельного мониторинга доступна через локальный туннель на порту 3000.
-Для этой старой Grafana пароль копирует `bash scripts/proxmox-copy-password.sh grafana`.
+На Mac запустите `scripts/proxmox-copy-password.sh` из корня проекта, чтобы скопировать
+в буфер обмена пароль `admin` для публичной HA Grafana. Нужна активная сессия Teleport
+под `alvald1`. Аргумент `grafana` явно выбирает тот же сервис.
+Команда `scripts/proxmox-copy-password.sh gitlab` копирует первоначальный пароль GitLab.
+Для архивной Grafana, доступной через локальный туннель на порту 3000, используйте
+`scripts/proxmox-copy-password.sh grafana-archive`.
 После смены пароля используйте установленное значение. Для Git по SSH запустите
 `bash scripts/proxmox-tunnel.sh` и используйте `git@127.0.0.1` на порту
 `2222`. Браузерный доступ работает через публичные шлюзы Teleport.
