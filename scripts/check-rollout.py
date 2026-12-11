@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Sample both applications from all three Teleport gateways during a release command."""
+"""Measure GitLab and Grafana independently on three gateways during a release."""
+from contextlib import ExitStack
 import json
 import os
-import signal
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,77 +16,82 @@ known = root.parent / "bdz_basynya/ansible/vault/teleport-known_hosts"
 probe = root / "scripts/ha-checks/gateway-samples.py"
 ssh = ["ssh", "-i", str(Path.home() / ".ssh/univ"), "-o", "BatchMode=yes", "-o",
        "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6",
+       "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
        "-o", f'UserKnownHostsFile="{known}"']
 if len(sys.argv) < 2:
     sys.exit("Usage: check-rollout.py COMMAND [ARG ...]")
 cache = root / "ansible/.cache"
 cache.mkdir(exist_ok=True)
 directory = Path(tempfile.mkdtemp(prefix="rolling-", dir=cache))
-processes = []
-files = []
-try:
-    for n in (1, 2, 3):
-        jump = shlex.join([*ssh, "-W", "%h:%p", f"serv{n}"])
-        path = directory / f"gw{n}.jsonl"
-        with probe.open() as src, path.open("w") as out, path.with_suffix(".stderr").open("w") as err:
-            processes.append(subprocess.Popen([*ssh, "-o", "ProxyCommand=" + jump, f"ubuntu@10.61.0.3{n}",
-                                               "python3 -u - 43200"], stdin=src, stdout=out, stderr=err))
-        files.append(path)
-    for _ in range(60):
-        if any(p.poll() is not None for p in processes):
-            sys.exit("A gateway probe exited before deployment")
-        if all(p.stat().st_size for p in files):
-            break
-        time.sleep(1)
-    if not all(p.stat().st_size and json.loads(p.read_text().splitlines()[-1])[2:] == ["ok", "ok"] for p in files):
-        sys.exit("Initial GitLab/Grafana probes failed")
-    start = time.time()
-    # Monitor receipt on the controller's monotonic clock. NTP offsets on a
-    # gateway must not turn a successful HTTP response into a stale probe.
-    last_seen = {p: (p.stat().st_size, time.monotonic()) for p in files}
-    watch = [path.open() for path in files]
-    with subprocess.Popen(sys.argv[1:], start_new_session=True) as result:
-        while result.poll() is None:
-            reason = None
-            for sampler, path, stream in zip(processes, files, watch):
-                size, seen_at = last_seen[path]
-                current_size = path.stat().st_size
-                if current_size != size:
-                    last_seen[path] = current_size, time.monotonic()
-                elif time.monotonic() - seen_at > 12:
-                    reason = "no gateway samples received for 12 seconds"
-                if sampler.poll() is not None:
-                    reason = f"gateway sampler exited with status {sampler.returncode}"
-                while line := stream.readline():
-                    if not line.endswith("\n"):
-                        stream.seek(stream.tell() - len(line))
-                        break
-                    if json.loads(line)[2:] != ["ok", "ok"]:
-                        reason = "failed HTTP probe"
-                if reason:
-                    print(f"{path.name}: stopping release: {reason}", flush=True)
-                    os.killpg(result.pid, signal.SIGTERM)
-                    break
-            if reason:
-                break
-            time.sleep(1)
-    for stream in watch:
-        stream.close()
-    finish = time.time()
-    time.sleep(5)
-finally:
-    for process in processes:
-        process.terminate()
-    for process in processes:
-        process.wait()
+print("Evidence:", directory, flush=True)
+samplers = []
+counts = {(n, svc): 0 for n in (1, 2, 3) for svc in ("gitlab", "grafana")}
 
-passed = True
-for path in files:
-    rows = [json.loads(line) for line in path.read_text().splitlines()]
-    failures = sum(row[2:] != ["ok", "ok"] for row in rows)
-    gap = max((b[0] - a[1] for a, b in zip(rows, rows[1:])), default=0)
-    covered = rows[0][0] <= start and rows[-1][1] >= finish and gap < 6
-    print(f"{path.name}: {len(rows)} paired probes, {failures} failed, full interval={covered}")
-    passed = passed and covered and failures == 0
-print("Evidence:", directory)
-sys.exit(result.returncode or int(not passed))
+
+def receive():
+    for n, sampler, stream in samplers:
+        if sampler.poll() is not None:
+            raise RuntimeError(f"gw{n}: sampler exited with status {sampler.returncode}")
+        while True:
+            position = stream.tell()
+            line = stream.readline()
+            if not line.endswith("\n"):
+                stream.seek(position)
+                break
+            _, _, service, status, elapsed = json.loads(line)
+            counts[n, service] += 1
+            if status != "ok":
+                raise RuntimeError(f"gw{n} {service}: {status} after {elapsed:.3f}s")
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+    process.wait()
+
+
+failed = False
+release_status = 1
+with ExitStack() as cleanup:
+    try:
+        for n in (1, 2, 3):
+            jump = shlex.join([*ssh, "-W", "%h:%p", f"serv{n}"])
+            path = directory / f"gw{n}.jsonl"
+            with probe.open() as src, path.open("w") as out, path.with_suffix(".stderr").open("w") as err:
+                proc = subprocess.Popen([*ssh, "-o", "ProxyCommand=" + jump, f"ubuntu@10.61.0.3{n}",
+                                         "python3 -u - --rollout"], stdin=src, stdout=out, stderr=err)
+            cleanup.callback(stop, proc)
+            samplers.append((n, proc, cleanup.enter_context(path.open())))
+        while min(counts.values()) == 0:
+            receive()
+            time.sleep(0.2)
+        with subprocess.Popen(sys.argv[1:], start_new_session=True) as release:
+            try:
+                while release.poll() is None:
+                    receive()
+                    time.sleep(0.5)
+            finally:
+                if release.poll() is None:
+                    os.killpg(release.pid, signal.SIGTERM)
+        release_status = release.returncode
+        receive()
+        # Two further completions include a request started after the command ended,
+        # even if the request in flight at the boundary takes a long time.
+        final_counts = {key: count + 2 for key, count in counts.items()}
+        while any(counts[key] < target for key, target in final_counts.items()):
+            receive()
+            time.sleep(0.2)
+    except RuntimeError as error:
+        print("Stopped:", error, flush=True)
+        failed = True
+
+for n, _, _ in samplers:
+    rows = [json.loads(line) for line in (directory / f"gw{n}.jsonl").read_text().splitlines() if line.endswith("]")]
+    for service in ("gitlab", "grafana"):
+        samples = [r for r in rows if r[2] == service]
+        errors = sum(r[3] != "ok" for r in samples)
+        gap = max((b[0] - a[1] for a, b in zip(samples, samples[1:])), default=0)
+        longest = max((r[4] for r in samples), default=0)
+        print(f"gw{n} {service}: {len(samples)} samples, {errors} errors, max {longest:.3f}s, gap {gap:.3f}s")
+        failed |= not samples or errors > 0 or gap >= 6
+sys.exit(release_status or int(failed))
